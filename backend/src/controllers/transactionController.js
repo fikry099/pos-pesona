@@ -1,208 +1,536 @@
-// src/controllers/transactionController.js
+const crypto = require('crypto');
 const prisma = require('../config/prisma');
+const { HttpError, respondWithError } = require('../utils/httpError');
+const { consumeRecipeIngredients } = require('../utils/ingredientInventory');
 
-// Helper: Generator Nomor Invoice Unik (Contoh: INV-20260926-8392)
-const generateInvoiceNo = () => {
-  const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-  const randomNum = Math.floor(1000 + Math.random() * 9000);
-  return `INV-${dateStr}-${randomNum}`;
+const paymentMethods = new Set(['CASH', 'QRIS']);
+const orderTypes = new Set(['DINE_IN', 'TAKE_AWAY']);
+const orderSources = new Set(['POS', 'LANDING_PAGE', 'GRAB_FOOD', 'SHOPEE_FOOD', 'GO_FOOD']);
+const transactionStatuses = new Set(['PENDING', 'APPROVED', 'PROCESSING', 'COMPLETED', 'CANCELLED']);
+const orderVariants = new Set(['Dada', 'Paha Atas', 'Paha Bawah', 'Sayap', 'Standard', 'Standar']);
+const allowedTransitions = {
+  PENDING: new Set(['CANCELLED']),
+  APPROVED: new Set(['PROCESSING', 'COMPLETED', 'CANCELLED']),
+  PROCESSING: new Set(['COMPLETED', 'CANCELLED']),
+  COMPLETED: new Set(),
+  CANCELLED: new Set(),
 };
 
-// 1. CREATE TRANSACTION (Checkout Kasir POS & Pre-Order Landing Page)
-const createTransaction = async (req, res) => {
-  try {
-    const {
-      orderType,       // 'DINE_IN' atau 'TAKE_AWAY'
-      orderSource,     // 'POS' atau 'LANDING_PAGE'
-      shippingType,    // 'DELIVERY' atau 'PICKUP' (DITAMBAHKAN)
-      shippingAddress, // Alamat Lengkap Pengiriman (DITAMBAHKAN)
-      paymentMethod,   // 'CASH' atau 'QRIS'
-      items,           // Array of items: [{ productId, variantPiece, qty }]
-      customerName,    // Khusus Pre-Order Landing Page
-      customerPhone,   // Khusus Pre-Order Landing Page
-      pickupTime,      // Khusus Pre-Order Landing Page
-      cashierId        // ID User Kasir yang melayani
-    } = req.body;
+const generateInvoiceNo = () => {
+  const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  return `INV-${date}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+};
 
-    // Validasi sederhana
-    if (!items || items.length === 0) {
-      return res.status(400).json({ success: false, message: 'Keranjang belanja tidak boleh kosong' });
+const parsePositiveIntegerQuery = (value, field, defaultValue, maximum) => {
+  if (value === undefined || value === '') return defaultValue;
+  if (typeof value !== 'string' || !/^\d+$/.test(value)) {
+    throw new HttpError(400, `${field} harus berupa bilangan bulat positif.`);
+  }
+
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > maximum) {
+    throw new HttpError(400, `${field} harus berada antara 1 dan ${maximum}.`);
+  }
+  return parsed;
+};
+
+const parseDateQuery = (value, field) => {
+  if (value === undefined || value === '') return null;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new HttpError(400, `${field} harus menggunakan format YYYY-MM-DD.`);
+  }
+
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) {
+    throw new HttpError(400, `${field} bukan tanggal yang valid.`);
+  }
+  return value;
+};
+
+const parseTransactionHistoryQuery = (query = {}) => {
+  const page = parsePositiveIntegerQuery(query.page, 'Nomor halaman', 1, 100_000);
+  const pageSize = parsePositiveIntegerQuery(query.pageSize, 'Ukuran halaman', 20, 100);
+  const status = query.status || null;
+  const orderSource = query.orderSource || null;
+  const paymentMethod = query.paymentMethod || null;
+
+  if (status && (typeof status !== 'string' || !transactionStatuses.has(status))) {
+    throw new HttpError(400, 'Filter status transaksi tidak valid.');
+  }
+  if (orderSource && (typeof orderSource !== 'string' || !orderSources.has(orderSource))) {
+    throw new HttpError(400, 'Filter sumber transaksi tidak valid.');
+  }
+  if (paymentMethod && (typeof paymentMethod !== 'string' || !paymentMethods.has(paymentMethod))) {
+    throw new HttpError(400, 'Filter metode pembayaran tidak valid.');
+  }
+
+  const search = query.search === undefined ? '' : query.search;
+  if (typeof search !== 'string' || search.trim().length > 100) {
+    throw new HttpError(400, 'Pencarian maksimal 100 karakter.');
+  }
+
+  const dateFrom = parseDateQuery(query.dateFrom, 'Tanggal mulai');
+  const dateTo = parseDateQuery(query.dateTo, 'Tanggal akhir');
+  if (dateFrom && dateTo && dateFrom > dateTo) {
+    throw new HttpError(400, 'Tanggal mulai tidak boleh melewati tanggal akhir.');
+  }
+
+  return {
+    page,
+    pageSize,
+    search: search.trim(),
+    status,
+    orderSource,
+    paymentMethod,
+    dateFrom,
+    dateTo,
+  };
+};
+
+const buildTransactionHistoryWhere = ({
+  search,
+  status,
+  orderSource,
+  paymentMethod,
+  dateFrom,
+  dateTo,
+}) => {
+  const where = {};
+  if (status) where.status = status;
+  if (orderSource) where.orderSource = orderSource;
+  if (paymentMethod) where.paymentMethod = paymentMethod;
+
+  if (search) {
+    where.OR = [
+      { invoiceNo: { startsWith: search } },
+      { customerName: { contains: search } },
+      { customerPhone: { contains: search } },
+    ];
+  }
+
+  if (dateFrom || dateTo) {
+    const createdAt = {};
+    if (dateFrom) createdAt.gte = new Date(`${dateFrom}T00:00:00+08:00`);
+    if (dateTo) {
+      const endExclusive = new Date(`${dateTo}T00:00:00+08:00`);
+      endExclusive.setUTCDate(endExclusive.getUTCDate() + 1);
+      createdAt.lt = endExclusive;
+    }
+    where.createdAt = createdAt;
+  }
+
+  return where;
+};
+
+const parseCheckout = (body, user) => {
+  if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > 100) {
+    throw new HttpError(400, 'Keranjang harus berisi 1 sampai 100 item.');
+  }
+
+  const items = body.items.map((item) => {
+    if (
+      !item ||
+      typeof item.productId !== 'string' ||
+      !item.productId.trim() ||
+      !Number.isSafeInteger(Number(item.qty)) ||
+      Number(item.qty) <= 0 ||
+      Number(item.qty) > 1000
+    ) {
+      throw new HttpError(400, 'Data item pesanan tidak valid.');
     }
 
-    let totalAmount = 0;
-    let totalCogs = 0;
-    const transactionDetailsData = [];
+    const variantPiece = typeof item.variantPiece === 'string' ? item.variantPiece.trim() : 'Standard';
+    if (!orderVariants.has(variantPiece)) throw new HttpError(400, 'Pilihan varian tidak valid.');
 
-    // Gunakan Prisma $transaction agar seluruh alur checkout bersifat Atomik
-    const newTransaction = await prisma.$transaction(async (tx) => {
-      
-      // Loop setiap item yang dibeli untuk hitung total & cek ketersediaan stok
-      for (const item of items) {
-        const product = await tx.product.findUnique({ where: { id: item.productId } });
+    return {
+      productId: item.productId.trim(),
+      qty: Number(item.qty),
+      variantPiece: variantPiece || 'Standard',
+    };
+  });
 
-        if (!product) {
-          throw new Error(`Produk dengan ID ${item.productId} tidak ditemukan`);
-        }
+  const isPos = body.orderSource === 'POS';
+  if (isPos && !user) {
+    throw new HttpError(401, 'Login kasir diperlukan untuk transaksi POS.');
+  }
+  if (isPos && user.role !== 'KASIR') {
+    throw new HttpError(403, 'Transaksi POS hanya dapat dibuat oleh kasir.');
+  }
+  if (!isPos && body.orderSource !== 'LANDING_PAGE') {
+    throw new HttpError(400, 'Sumber transaksi tidak valid.');
+  }
 
-        if (product.stock < item.qty) {
-          throw new Error(`Stok menu "${product.name}" tidak mencukupi (Sisa stok: ${product.stock})`);
-        }
+  const orderType = body.orderType || 'DINE_IN';
+  const paymentMethod = body.paymentMethod || (isPos ? 'CASH' : 'QRIS');
+  if (!orderTypes.has(orderType) || !paymentMethods.has(paymentMethod)) {
+    throw new HttpError(400, 'Tipe pesanan atau metode pembayaran tidak valid.');
+  }
 
-        const subtotal = product.price * item.qty;
-        const subtotalCogs = product.cogs * item.qty;
+  const shippingType = isPos
+    ? 'PICKUP'
+    : body.shippingType || (orderType === 'TAKE_AWAY' ? 'DELIVERY' : 'PICKUP');
+  if (!['DELIVERY', 'PICKUP'].includes(shippingType)) {
+    throw new HttpError(400, 'Jenis pengiriman tidak valid.');
+  }
 
-        totalAmount += subtotal;
-        totalCogs += subtotalCogs;
+  let customerName = null;
+  let customerPhone = null;
+  let shippingAddress = null;
+  let pickupTime = null;
+  if (!isPos) {
+    if (paymentMethod !== 'QRIS') {
+      throw new HttpError(400, 'Pre-order saat ini hanya mendukung pembayaran QRIS.');
+    }
+    customerName = typeof body.customerName === 'string' ? body.customerName.trim() : '';
+    customerPhone = typeof body.customerPhone === 'string' ? body.customerPhone.trim() : '';
+    shippingAddress = typeof body.shippingAddress === 'string' ? body.shippingAddress.trim() : '';
+    pickupTime = new Date(body.pickupTime);
 
-        // Siapkan data detail transaksi
-        transactionDetailsData.push({
-          productId: item.productId,
-          variantPiece: item.variantPiece || 'Standar',
-          qty: item.qty,
-          price: product.price,
-          subtotal: subtotal
+    if (!customerName || customerName.length > 100) {
+      throw new HttpError(400, 'Nama pemesan wajib diisi dan maksimal 100 karakter.');
+    }
+    if (!/^[+0-9][0-9\s()+.-]{7,24}$/.test(customerPhone)) {
+      throw new HttpError(400, 'Nomor WhatsApp tidak valid.');
+    }
+    if (shippingType === 'DELIVERY' && (!shippingAddress || shippingAddress.length > 1000)) {
+      throw new HttpError(400, 'Alamat pengiriman wajib diisi dan maksimal 1000 karakter.');
+    }
+    if (!body.pickupTime || Number.isNaN(pickupTime.getTime())) {
+      throw new HttpError(400, 'Waktu pengambilan atau pengantaran tidak valid.');
+    }
+    if (pickupTime.getTime() <= Date.now()) {
+      throw new HttpError(400, 'Waktu pengambilan atau pengantaran harus di masa mendatang.');
+    }
+  }
+
+  return {
+    items,
+    isPos,
+    orderType,
+    paymentMethod,
+    shippingType,
+    customerName,
+    customerPhone,
+    shippingAddress: shippingType === 'DELIVERY' ? shippingAddress : 'Diambil di Toko',
+    pickupTime,
+    cashierId: isPos ? user.id : null,
+  };
+};
+
+const aggregateItems = (items) => items.reduce((totals, item) => {
+  totals.set(item.productId, (totals.get(item.productId) || 0) + item.qty);
+  return totals;
+}, new Map());
+
+const createTransaction = async (req, res) => {
+  try {
+    const order = parseCheckout(req.body, req.user);
+    const quantities = aggregateItems(order.items);
+
+    const transaction = await prisma.$transaction(async (tx) => {
+      const products = await tx.product.findMany({
+        where: { id: { in: [...quantities.keys()] }, deletedAt: null },
+      });
+      const productsById = new Map(products.map((product) => [product.id, product]));
+
+      for (const productId of quantities.keys()) {
+        if (!productsById.has(productId)) throw new HttpError(404, 'Salah satu menu tidak ditemukan.');
+      }
+
+      for (const [productId, quantity] of quantities) {
+        const result = await tx.product.updateMany({
+          where: { id: productId, deletedAt: null, stock: { gte: quantity } },
+          data: { stock: { decrement: quantity } },
         });
 
-        // Potong stok produk secara otomatis
-        await tx.product.update({
-          where: { id: item.productId },
-          data: { stock: product.stock - item.qty }
-        });
+        if (result.count !== 1) {
+          const current = await tx.product.findUnique({
+            where: { id: productId },
+            select: { name: true, stock: true, deletedAt: true },
+          });
+          if (!current || current.deletedAt) {
+            throw new HttpError(404, 'Salah satu menu tidak ditemukan.');
+          }
+          throw new HttpError(409, `Stok menu "${current.name}" tidak mencukupi (sisa ${current.stock}).`);
+        }
 
-        // Catat di StockLog sebagai bukti audit stok keluar
         await tx.stockLog.create({
           data: {
-            productId: item.productId,
+            productId,
             type: 'OUT',
-            qty: item.qty,
-            note: `Penjualan Nota ${orderSource}`
-          }
+            qty: quantity,
+            note: `Penjualan ${order.isPos ? 'POS' : 'LANDING_PAGE'}`,
+          },
         });
       }
 
-      // Tentukan status awal berdasarkan Sumber Pesanan
-      const isPOS = orderSource === 'POS';
-      const initialStatus = isPOS ? 'COMPLETED' : 'PENDING';
-      const paymentStatus = isPOS ? 'PAID' : 'PENDING';
+      const totalAmount = order.items.reduce(
+        (total, item) => total + productsById.get(item.productId).price * item.qty,
+        0,
+      );
+      const totalCogs = order.items.reduce(
+        (total, item) => total + productsById.get(item.productId).cogs * item.qty,
+        0,
+      );
 
-      // Simpan Transaksi Header + Details (Nested Write)
-      const transaction = await tx.transaction.create({
+      const created = await tx.transaction.create({
         data: {
           invoiceNo: generateInvoiceNo(),
-          orderType: orderType || 'DINE_IN',
-          orderSource: orderSource || 'POS',
-          shippingType: shippingType || (orderType === 'TAKE_AWAY' ? 'DELIVERY' : 'PICKUP'), // <-- DIPERBARUI
-          shippingAddress: shippingType === 'DELIVERY' ? shippingAddress : 'Diambil di Toko', // <-- DIPERBARUI
-          totalAmount: totalAmount,
-          totalCogs: totalCogs,
-          paymentMethod: paymentMethod || 'CASH',
-          paymentStatus: paymentStatus,
-          status: initialStatus,
-          customerName: customerName || null,
-          customerPhone: customerPhone || null,
-          pickupTime: pickupTime ? new Date(pickupTime) : null,
-          cashierId: cashierId || null,
-          // NESTED WRITE: Membuat anak relasi TransactionDetail sekaligus
+          orderType: order.orderType,
+          orderSource: order.isPos ? 'POS' : 'LANDING_PAGE',
+          shippingType: order.shippingType,
+          shippingAddress: order.shippingAddress,
+          totalAmount,
+          totalCogs,
+          paymentMethod: order.paymentMethod,
+          paymentStatus: order.isPos ? 'PAID' : 'PENDING',
+          status: order.isPos ? 'COMPLETED' : 'PENDING',
+          customerName: order.customerName,
+          customerPhone: order.customerPhone,
+          pickupTime: order.pickupTime,
+          cashierId: order.cashierId,
           details: {
-            create: transactionDetailsData
-          }
+            create: order.items.map((item) => {
+              const product = productsById.get(item.productId);
+              return {
+                productId: item.productId,
+                variantPiece: item.variantPiece,
+                qty: item.qty,
+                price: product.price,
+                subtotal: product.price * item.qty,
+              };
+            }),
+          },
         },
         include: {
           details: {
-            include: { product: true }
-          }
-        }
+            include: {
+              product: {
+                select: { id: true, name: true, price: true, category: true, imageUrl: true },
+              },
+            },
+          },
+        },
       });
 
-      return transaction;
+      if (order.isPos) {
+        await consumeRecipeIngredients(tx, created);
+        return tx.transaction.update({
+          where: { id: created.id },
+          data: { ingredientsConsumedAt: new Date() },
+          include: {
+            details: {
+              include: {
+                product: {
+                  select: { id: true, name: true, price: true, category: true, imageUrl: true },
+                },
+              },
+            },
+          },
+        });
+      }
+
+      return created;
     });
 
-    res.status(201).json({
+    return res.status(201).json({
       success: true,
-      message: 'Transaksi berhasil diproses!',
-      data: newTransaction
+      message: 'Transaksi berhasil diproses.',
+      data: transaction,
     });
-
   } catch (error) {
-    res.status(400).json({ success: false, message: error.message });
+    return respondWithError(res, error, 'createTransaction');
   }
 };
 
-// 2. GET ALL TRANSACTIONS (Riwayat Transaksi Kasir & Owner)
 const getAllTransactions = async (req, res) => {
   try {
     const transactions = await prisma.transaction.findMany({
       orderBy: { createdAt: 'desc' },
       include: {
         details: {
-          include: { product: true }
+          include: {
+            product: {
+              select: { id: true, name: true, price: true, category: true, imageUrl: true },
+            },
+          },
         },
-        cashier: {
-          select: { id: true, name: true, username: true }
-        }
-      }
+        cashier: { select: { id: true, name: true, username: true } },
+      },
     });
 
-    res.json({
+    return res.json({
       success: true,
-      message: 'Berhasil mengambil riwayat transaksi',
-      data: transactions
+      message: 'Berhasil mengambil riwayat transaksi.',
+      data: transactions,
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    return respondWithError(res, error, 'getAllTransactions');
   }
 };
 
-// 3. UPDATE TRANSACTION STATUS (Kasir Terima/Selesaikan Pre-Order)
+const getPendingOrdersCount = async (req, res) => {
+  try {
+    const count = await prisma.transaction.count({
+      where: { orderSource: 'LANDING_PAGE', status: 'PENDING' },
+    });
+    return res.json({ success: true, data: { count } });
+  } catch (error) {
+    return respondWithError(res, error, 'getPendingOrdersCount');
+  }
+};
+
+const getTransactionHistory = async (req, res) => {
+  try {
+    const filters = parseTransactionHistoryQuery(req.query);
+    const where = buildTransactionHistoryWhere(filters);
+    const findMany = (page) => prisma.transaction.findMany({
+      where,
+      skip: (page - 1) * filters.pageSize,
+      take: filters.pageSize,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: {
+        id: true,
+        invoiceNo: true,
+        createdAt: true,
+        orderSource: true,
+        paymentMethod: true,
+        status: true,
+        totalAmount: true,
+        customerName: true,
+      },
+    });
+
+    const [totalItems, requestedPageTransactions] = await Promise.all([
+      prisma.transaction.count({ where }),
+      findMany(filters.page),
+    ]);
+    const totalPages = Math.ceil(totalItems / filters.pageSize);
+    const page = totalPages === 0 ? 1 : Math.min(filters.page, totalPages);
+    const transactions = page === filters.page
+      ? requestedPageTransactions
+      : await findMany(page);
+
+    return res.json({
+      success: true,
+      message: 'Berhasil mengambil riwayat transaksi.',
+      data: transactions,
+      pagination: {
+        page,
+        pageSize: filters.pageSize,
+        totalItems,
+        totalPages,
+        hasPreviousPage: page > 1,
+        hasNextPage: page < totalPages,
+      },
+    });
+  } catch (error) {
+    return respondWithError(res, error, 'getTransactionHistory');
+  }
+};
+
+const restoreReservedStock = async (tx, transaction) => {
+  const quantities = new Map();
+  for (const detail of transaction.details) {
+    quantities.set(detail.productId, (quantities.get(detail.productId) || 0) + detail.qty);
+  }
+
+  for (const [productId, quantity] of quantities) {
+    await tx.product.update({
+      where: { id: productId },
+      data: { stock: { increment: quantity } },
+    });
+    await tx.stockLog.create({
+      data: {
+        productId,
+        type: 'IN',
+        qty: quantity,
+        note: `Pembatalan pesanan ${transaction.invoiceNo}`,
+      },
+    });
+  }
+};
+
 const updateOrderStatus = async (req, res) => {
   try {
-    const { id } = req.params;
-    const { status, paymentStatus } = req.body; // status: 'APPROVED', 'PROCESSING', 'COMPLETED', 'CANCELLED'
+    const { status } = req.body;
+    if (!Object.prototype.hasOwnProperty.call(allowedTransitions, status)) {
+      throw new HttpError(400, 'Status pesanan tidak valid.');
+    }
 
-    const updated = await prisma.transaction.update({
-      where: { id },
-      data: {
-        ...(status && { status }),
-        ...(paymentStatus && { paymentStatus })
+    const transaction = await prisma.$transaction(async (tx) => {
+      const current = await tx.transaction.findUnique({
+        where: { id: req.params.id },
+        include: { details: { select: { productId: true, qty: true } } },
+      });
+      if (!current) throw new HttpError(404, 'Pesanan tidak ditemukan.');
+      if (!allowedTransitions[current.status].has(status)) {
+        throw new HttpError(409, `Status tidak dapat diubah dari ${current.status} ke ${status}.`);
       }
+
+      const result = await tx.transaction.updateMany({
+        where: { id: current.id, status: current.status },
+        data: {
+          status,
+          ...(status === 'CANCELLED' && { paymentStatus: 'CANCELLED' }),
+        },
+      });
+      if (result.count !== 1) {
+        throw new HttpError(409, 'Status pesanan berubah oleh proses lain. Muat ulang data, lalu coba lagi.');
+      }
+
+      if (['PROCESSING', 'COMPLETED'].includes(status) && !current.ingredientsConsumedAt) {
+        await consumeRecipeIngredients(tx, current);
+        await tx.transaction.update({
+          where: { id: current.id },
+          data: { ingredientsConsumedAt: new Date() },
+        });
+      }
+
+      if (status === 'CANCELLED') await restoreReservedStock(tx, current);
+      return tx.transaction.findUnique({ where: { id: current.id } });
     });
 
-    res.json({
-      success: true,
-      message: 'Status pesanan berhasil diperbarui',
-      data: updated
-    });
+    return res.json({ success: true, message: 'Status pesanan berhasil diperbarui.', data: transaction });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    return respondWithError(res, error, 'updateOrderStatus');
   }
 };
 
-// 4. APPROVE PRE-ORDER
 const approveOrder = async (req, res) => {
   try {
-    const { id } = req.params;
-
-    const updated = await prisma.transaction.update({
-      where: { id },
-      data: {
-        status: 'APPROVED',
-        paymentStatus: 'PAID'
+    const transaction = await prisma.$transaction(async (tx) => {
+      const current = await tx.transaction.findUnique({ where: { id: req.params.id } });
+      if (!current) throw new HttpError(404, 'Pesanan tidak ditemukan.');
+      if (current.orderSource !== 'LANDING_PAGE' || current.status !== 'PENDING') {
+        throw new HttpError(409, 'Hanya pre-order yang masih menunggu yang dapat disetujui.');
       }
+
+      const result = await tx.transaction.updateMany({
+        where: { id: current.id, orderSource: 'LANDING_PAGE', status: 'PENDING' },
+        data: { status: 'APPROVED', paymentStatus: 'PAID' },
+      });
+      if (result.count !== 1) {
+        throw new HttpError(409, 'Status pesanan berubah oleh proses lain. Muat ulang data, lalu coba lagi.');
+      }
+
+      return tx.transaction.findUnique({ where: { id: current.id } });
     });
 
-    res.json({
-      success: true,
-      message: 'Pesanan berhasil disetujui!',
-      data: updated
-    });
+    return res.json({ success: true, message: 'Pesanan berhasil disetujui.', data: transaction });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    return respondWithError(res, error, 'approveOrder');
   }
 };
 
 module.exports = {
+  approveOrder,
   createTransaction,
   getAllTransactions,
+  getPendingOrdersCount,
+  getTransactionHistory,
+  parseTransactionHistoryQuery,
+  buildTransactionHistoryWhere,
+  parseCheckout,
   updateOrderStatus,
-  approveOrder
 };

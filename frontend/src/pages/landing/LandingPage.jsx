@@ -1,12 +1,16 @@
 import { useState, useEffect } from 'react';
-import axios from 'axios';
 import NavbarPublic from '../../components/landing/NavbarPublic';
 import HeroSection from '../../components/landing/HeroSection';
 import DiscoverMenu from '../../components/landing/DiscoverMenu';
+import HomeExperience from '../../components/landing/HomeExperience';
+import RevealOnScroll from '../../components/landing/RevealOnScroll';
 import FooterPublic from '../../components/landing/FooterPublic';
 import CartDrawer from '../../components/landing/CartDrawer';
 import VariantModal from '../../components/landing/VariantModal';
 import FloatingCart from '../../components/common/FloatingCart';
+import api from '../../api/client';
+import { changeCartVariant, mergeCartItem } from '../../utils/cart';
+import Swal from 'sweetalert2';
 
 export default function LandingPage() {
   const [products, setProducts] = useState([]);
@@ -22,8 +26,7 @@ export default function LandingPage() {
     let isMounted = true;
     const fetchProducts = async () => {
       try {
-        setLoading(true);
-        const res = await axios.get('http://localhost:5000/api/products');
+        const res = await api.get('/products');
         if (res.data.success && isMounted) {
           setProducts(res.data.data);
         }
@@ -46,25 +49,32 @@ export default function LandingPage() {
 
   // Handler 2: Tambah ke Keranjang dari Modal Varian
   const handleAddToCartFromModal = (newItem) => {
-    setCart((prev) => {
-      const existingIndex = prev.findIndex(
-        (item) => item.productId === newItem.productId && item.variantPiece === newItem.variantPiece
-      );
-      if (existingIndex > -1) {
-        const updated = [...prev];
-        updated[existingIndex].qty += newItem.qty;
-        return updated;
-      }
-      return [...prev, newItem];
-    });
+    const alreadyReserved = cart
+      .filter((item) => item.productId === newItem.productId)
+      .reduce((total, item) => total + item.qty, 0);
+    if (alreadyReserved + newItem.qty > newItem.maxStock) {
+      Swal.fire({ icon: 'warning', title: 'Stok Tidak Mencukupi', text: 'Jumlah pesanan melebihi stok tersedia.' });
+      return;
+    }
+    setCart((prev) => mergeCartItem(prev, newItem));
   };
 
   // Handler 3: Update Qty di Modal Checkout
-  const updateQty = (productId, delta) => {
+  const updateQty = (productId, variantPiece, delta) => {
+    if (delta > 0) {
+      const currentProductQty = cart
+        .filter((item) => item.productId === productId)
+        .reduce((total, item) => total + item.qty, 0);
+      const maxStock = cart.find((item) => item.productId === productId)?.maxStock || 0;
+      if (currentProductQty + delta > maxStock) {
+        Swal.fire({ icon: 'warning', title: 'Stok Tidak Mencukupi' });
+        return;
+      }
+    }
     setCart((prev) =>
       prev
         .map((item) => {
-          if (item.productId === productId) {
+          if (item.productId === productId && item.variantPiece === variantPiece) {
             const newQty = item.qty + delta;
             return newQty > 0 ? { ...item, qty: newQty } : null;
           }
@@ -75,12 +85,8 @@ export default function LandingPage() {
   };
 
   // Handler 4: Update Potongan Ayam di Modal Checkout
-  const updateVariant = (productId, variantPiece) => {
-    setCart((prev) =>
-      prev.map((item) =>
-        item.productId === productId ? { ...item, variantPiece } : item
-      )
-    );
+  const updateVariant = (productId, currentVariant, variantPiece) => {
+    setCart((prev) => changeCartVariant(prev, productId, currentVariant, variantPiece));
   };
 
   const totalCartCount = cart.reduce((acc, item) => acc + item.qty, 0);
@@ -93,7 +99,10 @@ export default function LandingPage() {
       {/* Main Content */}
       <main className="flex-1">
         <HeroSection />
-        <DiscoverMenu products={products} loading={loading} onAddToCart={handleOpenVariant} />
+        <RevealOnScroll>
+          <DiscoverMenu products={products} loading={loading} onAddToCart={handleOpenVariant} variant="carousel" />
+        </RevealOnScroll>
+        <HomeExperience />
       </main>
 
       {/* Footer */}
@@ -104,6 +113,7 @@ export default function LandingPage() {
 
       {/* Modal 1: Pilih Potongan Ayam & Jumlah Porsi */}
       <VariantModal
+        key={`${selectedProduct?.id || 'none'}-${isVariantOpen}`}
         isOpen={isVariantOpen}
         onClose={() => setIsVariantOpen(false)}
         product={selectedProduct}

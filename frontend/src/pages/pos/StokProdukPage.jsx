@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react';
-import axios from 'axios';
 import Swal from 'sweetalert2';
 import { Package, PlusCircle, RefreshCw, AlertTriangle } from 'lucide-react';
 import AdminLayout from '../../components/common/AdminLayout';
+import api from '../../api/client';
+import { getProductImageUrl } from '../../utils/productImage';
 
 export default function StokProdukPage() {
   const [products, setProducts] = useState([]);
@@ -10,14 +11,13 @@ export default function StokProdukPage() {
 
   const fetchProducts = async () => {
     try {
-      setLoading(true);
-      const res = await axios.get('http://localhost:5000/api/products');
+      const res = await api.get('/products');
       if (res.data.success) setProducts(res.data.data);
-    } catch (err) {
+    } catch (error) {
       Swal.fire({
         icon: 'error',
         title: 'Gagal Ambil Data',
-        text: 'Gagal mengambil data stok produk.',
+        text: error.response?.data?.message || 'Gagal mengambil data stok produk.',
         confirmColor: '#DC2626'
       });
     } finally {
@@ -26,7 +26,27 @@ export default function StokProdukPage() {
   };
 
   useEffect(() => {
-    fetchProducts();
+    let active = true;
+    api.get('/products')
+      .then((response) => {
+        if (active) setProducts(response.data.data);
+      })
+      .catch((error) => {
+        if (active) {
+          Swal.fire({
+            icon: 'error',
+            title: 'Gagal Ambil Data',
+            text: error.response?.data?.message || 'Gagal mengambil data stok produk.',
+          });
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleUpdateStock = async (product) => {
@@ -41,7 +61,7 @@ export default function StokProdukPage() {
       cancelButtonText: 'Batal',
       confirmButtonColor: '#16A34A',
       inputValidator: (value) => {
-        if (!value || parseInt(value) <= 0) {
+        if (!Number.isSafeInteger(Number(value)) || Number(value) <= 0) {
           return 'Masukkan jumlah angka yang valid!';
         }
       }
@@ -49,9 +69,10 @@ export default function StokProdukPage() {
 
     if (addQty) {
       try {
-        const newStock = product.stock + parseInt(addQty);
-        const res = await axios.patch(`http://localhost:5000/api/products/${product.id}`, {
-          stock: newStock
+        const newStock = product.stock + Number(addQty);
+        const res = await api.patch(`/products/${product.id}/stock`, {
+          quantity: Number(addQty),
+          type: 'IN',
         });
 
         if (res.data.success) {
@@ -77,7 +98,7 @@ export default function StokProdukPage() {
 
   return (
     <AdminLayout>
-      <div className="max-w-7xl mx-auto space-y-5">
+      <div className="w-full space-y-5">
         
         {/* Header Section */}
         <div className="flex justify-between items-center bg-white p-5 rounded-2xl border border-gray-100 shadow-xs">
@@ -91,7 +112,10 @@ export default function StokProdukPage() {
             </p>
           </div>
           <button
-            onClick={fetchProducts}
+            onClick={() => {
+              setLoading(true);
+              fetchProducts();
+            }}
             className="p-2 text-gray-500 hover:text-red-600 rounded-lg hover:bg-gray-100 transition"
             title="Refresh Data"
           >
@@ -109,6 +133,7 @@ export default function StokProdukPage() {
             <table className="w-full text-left text-xs text-gray-600">
               <thead className="bg-gray-50 font-bold uppercase text-[10px] text-gray-400">
                 <tr>
+                  <th className="p-3.5">Foto</th>
                   <th className="p-3.5">Nama Produk</th>
                   <th className="p-3.5">Kategori</th>
                   <th className="p-3.5">Harga Jual</th>
@@ -119,6 +144,14 @@ export default function StokProdukPage() {
               <tbody className="divide-y divide-gray-100 font-medium">
                 {products.map((p) => (
                   <tr key={p.id} className="hover:bg-gray-50/50">
+                    <td className="p-3.5">
+                      <img
+                        src={getProductImageUrl(p)}
+                        alt={p.name}
+                        className="h-12 w-12 rounded-lg object-cover"
+                        loading="lazy"
+                      />
+                    </td>
                     <td className="p-3.5 font-bold text-gray-900">{p.name}</td>
                     <td className="p-3.5">
                       <span className="bg-orange-50 text-orange-700 font-bold text-[10px] px-2 py-0.5 rounded-md">

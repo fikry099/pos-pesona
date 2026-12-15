@@ -1,10 +1,10 @@
-import axios from 'axios';
 import { Clock, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import Swal from 'sweetalert2';
 import AdminLayout from '../../components/common/AdminLayout';
 import OrderTable from '../../components/pos/OrderTable';
 import OrderDetailModal from '../../components/pos/OrderDetailModal';
+import api from '../../api/client';
 
 export default function PesananMasuk() {
   const [pendingOrders, setPendingOrders] = useState([]);
@@ -17,19 +17,18 @@ export default function PesananMasuk() {
   // Fetch Pesanan Pre-Order yang Menunggu Persetujuan
   const fetchPendingOrders = async () => {
     try {
-      setLoading(true);
-      const res = await axios.get('http://localhost:5000/api/transactions');
+      const res = await api.get('/transactions');
       if (res.data.success) {
         const pending = res.data.data.filter(
           (t) => t.orderSource === 'LANDING_PAGE' && t.status === 'PENDING'
         );
         setPendingOrders(pending);
       }
-    } catch (err) {
+    } catch (error) {
       Swal.fire({
         icon: 'error',
         title: 'Gagal Memuat Pesanan',
-        text: 'Terjadi kesalahan saat mengambil daftar pre-order masuk.',
+        text: error.response?.data?.message || 'Terjadi kesalahan saat mengambil daftar pre-order masuk.',
         confirmColor: '#DC2626',
       });
     } finally {
@@ -37,8 +36,36 @@ export default function PesananMasuk() {
     }
   };
 
-  useEffect(() => {
+  const handleRefresh = () => {
+    setLoading(true);
     fetchPendingOrders();
+  };
+
+  useEffect(() => {
+    let active = true;
+    api.get('/transactions')
+      .then((response) => {
+        if (!active) return;
+        setPendingOrders(response.data.data.filter(
+          (transaction) => transaction.orderSource === 'LANDING_PAGE' && transaction.status === 'PENDING',
+        ));
+      })
+      .catch((error) => {
+        if (active) {
+          Swal.fire({
+            icon: 'error',
+            title: 'Gagal Memuat Pesanan',
+            text: error.response?.data?.message || 'Terjadi kesalahan saat mengambil daftar pre-order masuk.',
+          });
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Buka Modal Detail Pesanan
@@ -50,9 +77,7 @@ export default function PesananMasuk() {
   // Approve Pre-Order Masuk
   const handleApproveOrder = async (order) => {
     try {
-      const res = await axios.patch(
-        `http://localhost:5000/api/transactions/${order.id}/approve`
-      );
+      const res = await api.patch(`/transactions/${order.id}/approve`);
       if (res.data.success) {
         setIsDetailModalOpen(false);
 
@@ -83,8 +108,8 @@ export default function PesananMasuk() {
   };
 
   return (
-    <AdminLayout pendingCount={pendingOrders.length}>
-      <div className="max-w-7xl mx-auto space-y-5">
+    <AdminLayout>
+      <div className="w-full space-y-5">
         
         {/* Header Pesanan Masuk */}
         <div className="flex justify-between items-center bg-white p-4 rounded-2xl shadow-2xs border border-gray-100">
@@ -103,7 +128,7 @@ export default function PesananMasuk() {
           </div>
 
           <button
-            onClick={fetchPendingOrders}
+            onClick={handleRefresh}
             className="p-2 text-gray-500 hover:text-red-600 rounded-lg hover:bg-gray-100 transition flex items-center gap-1.5 text-xs font-bold"
             title="Refresh Data Pesanan"
           >

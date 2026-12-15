@@ -1,29 +1,21 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { X, Plus, Minus, ShoppingBag, CheckCircle2 } from 'lucide-react';
+import { getProductDescription, getProductImageUrl, isChickenProduct } from '../../utils/productImage';
 
 export default function VariantModal({ isOpen, onClose, product, onAddToCart }) {
   const [selectedVariant, setSelectedVariant] = useState('Dada');
   const [qty, setQty] = useState(1);
 
-  useEffect(() => {
-    if (product) {
-      setQty(1);
-      setSelectedVariant('Dada');
-    }
-  }, [product]);
-
   if (!isOpen || !product) return null;
 
   // Cek apakah produk memerlukan opsi bagian ayam
   const lowerName = product.name ? product.name.toLowerCase() : '';
-  const isChickenProduct =
-    lowerName.includes('ayam') ||
-    lowerName.includes('campur') ||
-    lowerName.includes('geprek');
+  const hasChickenVariant = isChickenProduct(product.name);
 
   // Helper Pemilihan Gambar Dinamis Berdasarkan Varian Potongan Ayam / Produk
   const getDynamicProductImage = () => {
-    if (isChickenProduct) {
+    if (hasChickenVariant) {
+      if (product.imageUrl?.startsWith('/uploads/')) return getProductImageUrl(product);
       switch (selectedVariant) {
         case 'Dada':
           return '/dada.png';
@@ -39,21 +31,12 @@ export default function VariantModal({ isOpen, onClose, product, onAddToCart }) 
     }
 
     // Jika BUKAN produk olahan ayam (misal Es Teh atau Nasi)
-    if (lowerName.includes('es teh') || lowerName.includes('teh') || lowerName.includes('minuman')) {
-      return '/es-teh.png';
-    }
-    if (lowerName.includes('nasi') && !lowerName.includes('ayam')) {
-      return '/nasi.png';
-    }
-    if (lowerName.includes('campur')) {
-      return '/paket-campur.png';
-    }
-
-    return '/paket-lengkap.png';
+    return getProductImageUrl(product);
   };
 
   // Helper Keterangan Rincian Isi Porsi
   const getMenuDescription = () => {
+    if (product.description) return product.description;
     if (lowerName.includes('campur')) {
       return 'Nasi + Ayam + Sayur + Mie';
     }
@@ -68,8 +51,9 @@ export default function VariantModal({ isOpen, onClose, product, onAddToCart }) 
       productId: product.id,
       name: product.name,
       price: product.price,
-      variantPiece: isChickenProduct ? selectedVariant : 'Standard',
+      variantPiece: hasChickenVariant ? selectedVariant : 'Standard',
       qty: qty,
+      maxStock: product.stock,
     });
     onClose();
   };
@@ -103,13 +87,13 @@ export default function VariantModal({ isOpen, onClose, product, onAddToCart }) 
               <img
                 key={selectedVariant}
                 src={getDynamicProductImage()}
-                alt={selectedVariant}
+                alt={`${product.name} ${hasChickenVariant ? selectedVariant : ''}`.trim()}
                 className="w-full h-full max-h-[260px] object-cover rounded-2xl shadow-lg border-2 border-white transition-all duration-300 transform hover:scale-105 animate-fade-in"
               />
             </div>
 
             {/* Badge Status Potongan Terpilih */}
-            {isChickenProduct && (
+            {hasChickenVariant && (
               <p className="text-xs font-black text-amber-900 bg-amber-200/80 backdrop-blur-xs px-3.5 py-1 rounded-full border border-amber-300/50 shadow-2xs">
                 Potongan Terpilih: <span className="text-red-700">{selectedVariant}</span>
               </p>
@@ -130,13 +114,13 @@ export default function VariantModal({ isOpen, onClose, product, onAddToCart }) 
                   Isi Porsi:
                 </span>
                 <p className="text-xs font-bold text-gray-700 mt-0.5">
-                  {getMenuDescription()}
+                  {getMenuDescription() || getProductDescription(product)}
                 </p>
               </div>
             </div>
 
             {/* Opsi Bagian Ayam */}
-            {isChickenProduct && (
+            {hasChickenVariant && (
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-gray-700 block">Pilih Bagian Ayam:</label>
                 <div className="grid grid-cols-2 gap-2">
@@ -180,7 +164,7 @@ export default function VariantModal({ isOpen, onClose, product, onAddToCart }) 
                 <span className="font-black text-sm w-4 text-center">{qty}</span>
                 <button
                   type="button"
-                  onClick={() => setQty((prev) => prev + 1)}
+                  onClick={() => setQty((prev) => Math.min(product.stock, prev + 1))}
                   className="font-bold text-gray-500 hover:text-red-600 text-xs p-0.5"
                 >
                   <Plus className="w-4 h-4" />

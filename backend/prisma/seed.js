@@ -1,8 +1,16 @@
 // prisma/seed.js
+require('dotenv').config();
 const { PrismaClient } = require('@prisma/client');
+const bcrypt = require('bcryptjs');
 const prisma = new PrismaClient();
 
 async function main() {
+  const ownerPassword = process.env.SEED_OWNER_PASSWORD;
+  const cashierPassword = process.env.SEED_CASHIER_PASSWORD;
+  if (!ownerPassword || !cashierPassword) {
+    throw new Error('SEED_OWNER_PASSWORD dan SEED_CASHIER_PASSWORD wajib diatur sebelum menjalankan seed.');
+  }
+
   console.log('Memulai proses seeding data awal...');
 
   // 1. Bersihkan Data Lama
@@ -18,7 +26,7 @@ async function main() {
     data: {
       name: 'Owner Pesona',
       username: 'owner',
-      password: 'password123',
+      password: await bcrypt.hash(ownerPassword, 12),
       role: 'OWNER',
     },
   });
@@ -27,7 +35,7 @@ async function main() {
     data: {
       name: 'Kasir Utama',
       username: 'kasir',
-      password: 'password123',
+      password: await bcrypt.hash(cashierPassword, 12),
       role: 'KASIR',
     },
   });
@@ -43,6 +51,8 @@ async function main() {
         cogs: 11000, // HPP / Modal
         stock: 50,
         category: 'Paket Lengkap',
+        description: 'Nasi, ayam geprek, sambal pilihan, dan es teh manis.',
+        imageUrl: '/paket-lengkap.png',
       },
       {
         name: 'Ayam',
@@ -50,6 +60,8 @@ async function main() {
         cogs: 8500,
         stock: 40,
         category: 'A-la-carte',
+        description: 'Ayam geprek crispy dengan sambal pilihan.',
+        imageUrl: '/ayam-saja.png',
       },
       {
         name: 'Nasi Campur',
@@ -57,6 +69,8 @@ async function main() {
         cogs: 9000,
         stock: 30,
         category: 'Paket Campur',
+        description: 'Nasi, ayam, sayur, dan mi dalam satu paket.',
+        imageUrl: '/paket-campur.png',
       },
       {
         name: 'Es Teh Manis',
@@ -64,6 +78,8 @@ async function main() {
         cogs: 1000,
         stock: 100,
         category: 'Minuman',
+        description: 'Es teh manis segar pelepas dahaga.',
+        imageUrl: '/es-teh.png',
       },
       {
         name: 'Nasi Putih',
@@ -71,6 +87,8 @@ async function main() {
         cogs: 2500,
         stock: 60,
         category: 'Pendamping',
+        description: 'Nasi putih pulen hangat porsi pas.',
+        imageUrl: '/nasi.png',
       },
     ],
   });

@@ -1,112 +1,284 @@
-// src/controllers/productController.js
+const crypto = require('crypto');
+const fs = require('fs/promises');
+const path = require('path');
 const prisma = require('../config/prisma');
+const { HttpError, respondWithError } = require('../utils/httpError');
+const { getImageExtension, uploadsDirectory } = require('../middleware/productUpload');
 
-// 1. Get All Products (Mengambil semua menu untuk Kasir & Landing Page)
+const publicProductFields = {
+  id: true,
+  name: true,
+  price: true,
+  stock: true,
+  category: true,
+  description: true,
+  imageUrl: true,
+  createdAt: true,
+  updatedAt: true,
+};
+
+const parseProductInput = (body, { partial = false } = {}) => {
+  const data = {};
+  const has = (key) => Object.prototype.hasOwnProperty.call(body, key);
+
+  if (!partial || has('name')) {
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    if (!name || name.length > 120) {
+      throw new HttpError(400, 'Nama menu wajib diisi dan maksimal 120 karakter.');
+    }
+    data.name = name;
+  }
+
+  for (const field of ['price', 'cogs']) {
+    if (partial && !has(field)) continue;
+    if (body[field] === undefined || body[field] === null || body[field] === '') {
+      throw new HttpError(400, `${field === 'price' ? 'Harga jual' : 'HPP'} wajib diisi.`);
+    }
+    const value = Number(body[field]);
+    if (!Number.isSafeInteger(value) || value < (field === 'price' ? 1 : 0)) {
+      throw new HttpError(400, `${field === 'price' ? 'Harga jual' : 'HPP'} harus berupa angka yang valid.`);
+    }
+    data[field] = value;
+  }
+
+  if (!partial || has('stock')) {
+    if (partial && has('stock')) {
+      throw new HttpError(400, 'Perubahan stok harus menggunakan endpoint perubahan stok.');
+    }
+    if (has('stock') && (body.stock === null || body.stock === '')) {
+      throw new HttpError(400, 'Stok harus berupa bilangan bulat nol atau lebih.');
+    }
+    const stock = Number(has('stock') ? body.stock : 0);
+    if (!Number.isSafeInteger(stock) || stock < 0) {
+      throw new HttpError(400, 'Stok harus berupa bilangan bulat nol atau lebih.');
+    }
+    data.stock = stock;
+  }
+
+  if (has('category')) {
+    const category = typeof body.category === 'string' ? body.category.trim() : '';
+    if (category.length > 80) throw new HttpError(400, 'Kategori maksimal 80 karakter.');
+    data.category = category || null;
+  }
+
+  if (has('description')) {
+    const description = typeof body.description === 'string' ? body.description.trim() : '';
+    if (description.length > 2000) throw new HttpError(400, 'Deskripsi maksimal 2000 karakter.');
+    data.description = description || null;
+  }
+
+  return data;
+};
+
+const persistImage = async (file) => {
+  if (!file) return null;
+
+  const extension = getImageExtension(file.buffer);
+  if (!extension) throw new HttpError(415, 'Isi file bukan gambar JPG, PNG, atau WebP yang valid.');
+
+  await fs.mkdir(uploadsDirectory, { recursive: true });
+  const filename = `${crypto.randomUUID()}${extension}`;
+  await fs.writeFile(path.join(uploadsDirectory, filename), file.buffer, { flag: 'wx' });
+  return `/uploads/products/${filename}`;
+};
+
+const removeManagedImage = async (imageUrl) => {
+  if (!imageUrl || !imageUrl.startsWith('/uploads/products/')) return;
+
+  const filename = path.basename(imageUrl);
+  try {
+    await fs.unlink(path.join(uploadsDirectory, filename));
+  } catch (error) {
+    if (error.code !== 'ENOENT') {
+      console.error('[product image cleanup]', error);
+    }
+  }
+};
+
 const getAllProducts = async (req, res) => {
   try {
     const products = await prisma.product.findMany({
-      orderBy: { createdAt: 'desc' }
+      where: { deletedAt: null },
+      select: publicProductFields,
+      orderBy: [{ category: 'asc' }, { name: 'asc' }],
     });
-    res.json({
-      success: true,
-      message: 'Berhasil mengambil daftar produk',
-      data: products
-    });
+
+    return res.json({ success: true, message: 'Berhasil mengambil daftar produk.', data: products });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    return respondWithError(res, error, 'getAllProducts');
   }
 };
 
-// 2. Get Product By ID
+const getManageProducts = async (req, res) => {
+  try {
+    const products = await prisma.product.findMany({
+      where: { deletedAt: null },
+      orderBy: [{ category: 'asc' }, { name: 'asc' }],
+    });
+
+    return res.json({ success: true, data: products });
+  } catch (error) {
+    return respondWithError(res, error, 'getManageProducts');
+  }
+};
+
 const getProductById = async (req, res) => {
   try {
-    const { id } = req.params;
-    const product = await prisma.product.findUnique({ where: { id } });
+    const product = await prisma.product.findFirst({
+      where: { id: req.params.id, deletedAt: null },
+      select: publicProductFields,
+    });
 
-    if (!product) {
-      return res.status(404).json({ success: false, message: 'Produk tidak ditemukan' });
+    if (!product) throw new HttpError(404, 'Produk tidak ditemukan.');
+    return res.json({ success: true, data: product });
+  } catch (error) {
+    return respondWithError(res, error, 'getProductById');
+  }
+};
+
+const createProduct = async (req, res) => {
+  let imageUrl;
+  try {
+    const data = parseProductInput(req.body);
+    imageUrl = await persistImage(req.file);
+    const product = await prisma.$transaction(async (tx) => {
+      const created = await tx.product.create({ data: { ...data, imageUrl } });
+      if (created.stock > 0) {
+        await tx.stockLog.create({
+          data: {
+            productId: created.id,
+            type: 'IN',
+            qty: created.stock,
+            note: 'Stok awal produk',
+          },
+        });
+      }
+      return created;
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: 'Produk berhasil ditambahkan.',
+      data: product,
+    });
+  } catch (error) {
+    if (imageUrl) await removeManagedImage(imageUrl);
+    return respondWithError(res, error, 'createProduct');
+  }
+};
+
+const updateProduct = async (req, res) => {
+  let newImageUrl;
+  try {
+    const data = parseProductInput(req.body, { partial: true });
+    if (Object.keys(data).length === 0 && !req.file) {
+      throw new HttpError(400, 'Tidak ada perubahan produk yang dikirim.');
     }
 
-    res.json({ success: true, data: product });
+    const currentProduct = await prisma.product.findUnique({ where: { id: req.params.id } });
+    if (!currentProduct || currentProduct.deletedAt) {
+      throw new HttpError(404, 'Produk tidak ditemukan.');
+    }
+
+    newImageUrl = await persistImage(req.file);
+    const product = await prisma.product.update({
+      where: { id: req.params.id },
+      data: { ...data, ...(newImageUrl && { imageUrl: newImageUrl }) },
+    });
+
+    if (newImageUrl) await removeManagedImage(currentProduct.imageUrl);
+    return res.json({ success: true, message: 'Produk berhasil diperbarui.', data: product });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    if (newImageUrl) await removeManagedImage(newImageUrl);
+    return respondWithError(res, error, 'updateProduct');
   }
 };
 
-// 3. Create Product (Fitur Owner Kelola Menu)
-const createProduct = async (req, res) => {
+const deleteProduct = async (req, res) => {
   try {
-    const { name, price, cogs, stock, category } = req.body;
-
-    const newProduct = await prisma.product.create({
-      data: {
-        name,
-        price: parseFloat(price),
-        cogs: parseFloat(cogs),
-        stock: parseInt(stock) || 0,
-        category
-      }
+    const result = await prisma.product.updateMany({
+      where: { id: req.params.id, deletedAt: null },
+      data: { deletedAt: new Date() },
     });
 
-    res.status(201).json({
+    if (result.count === 0) {
+      const product = await prisma.product.findUnique({
+        where: { id: req.params.id },
+        select: { id: true },
+      });
+      if (!product) throw new HttpError(404, 'Produk tidak ditemukan.');
+      throw new HttpError(409, 'Produk sudah dihapus dari katalog.');
+    }
+
+    return res.json({
       success: true,
-      message: 'Produk berhasil ditambahkan',
-      data: newProduct
+      message: 'Produk berhasil dihapus dari katalog. Riwayat transaksi tetap tersimpan.',
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    return respondWithError(res, error, 'deleteProduct');
   }
 };
 
-// 4. Update Stock (Fitur Kasir/Owner Tambah/Ubah Stok)
 const updateStock = async (req, res) => {
   try {
-    const { id } = req.params;
-    const { stock, type, note } = req.body; // type: 'IN' / 'OUT'
+    const quantity = Number(req.body.quantity);
+    const type = req.body.type || 'IN';
+    const note = typeof req.body.note === 'string' ? req.body.note.trim() : '';
 
-    const currentProduct = await prisma.product.findUnique({ where: { id } });
-    if (!currentProduct) {
-      return res.status(404).json({ success: false, message: 'Produk tidak ditemukan' });
+    if (!Number.isSafeInteger(quantity) || quantity <= 0) {
+      throw new HttpError(400, 'Jumlah perubahan stok harus bilangan bulat lebih dari nol.');
     }
+    if (!['IN', 'OUT'].includes(type)) {
+      throw new HttpError(400, 'Jenis perubahan stok tidak valid.');
+    }
+    if (note.length > 191) throw new HttpError(400, 'Catatan maksimal 191 karakter.');
 
-    // Kalkulasi stok baru
-    const qtyChange = parseInt(stock);
-    const newStock = type === 'IN' 
-      ? currentProduct.stock + qtyChange 
-      : currentProduct.stock - qtyChange;
+    const product = await prisma.$transaction(async (tx) => {
+      const where = { id: req.params.id, deletedAt: null };
+      if (type === 'OUT') where.stock = { gte: quantity };
 
-    // Gunakan Transaction Prisma untuk update stok + buat audit log bersamaan
-    const updated = await prisma.$transaction(async (tx) => {
-      const updatedProduct = await tx.product.update({
-        where: { id },
-        data: { stock: newStock }
+      const result = await tx.product.updateMany({
+        where,
+        data: { stock: { [type === 'IN' ? 'increment' : 'decrement']: quantity } },
       });
+
+      if (result.count === 0) {
+        const exists = await tx.product.findUnique({
+          where: { id: req.params.id },
+          select: { id: true, deletedAt: true },
+        });
+        if (!exists || exists.deletedAt) throw new HttpError(404, 'Produk tidak ditemukan.');
+        throw new HttpError(409, 'Stok tidak mencukupi untuk perubahan ini.');
+      }
 
       await tx.stockLog.create({
         data: {
-          productId: id,
-          type: type || 'IN',
-          qty: qtyChange,
-          note: note || 'Update stok manual'
-        }
+          productId: req.params.id,
+          type,
+          qty: quantity,
+          note: note || 'Perubahan stok manual',
+        },
       });
 
-      return updatedProduct;
+      return tx.product.findUnique({
+        where: { id: req.params.id },
+        select: publicProductFields,
+      });
     });
 
-    res.json({
-      success: true,
-      message: 'Stok berhasil diperbarui',
-      data: updated
-    });
+    return res.json({ success: true, message: 'Stok berhasil diperbarui.', data: product });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    return respondWithError(res, error, 'updateStock');
   }
 };
 
 module.exports = {
-  getAllProducts,
-  getProductById,
   createProduct,
-  updateStock
+  deleteProduct,
+  getAllProducts,
+  getManageProducts,
+  getProductById,
+  parseProductInput,
+  updateProduct,
+  updateStock,
 };

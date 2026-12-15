@@ -1,4 +1,3 @@
-import axios from 'axios';
 import {
     DollarSign,
     PlusCircle, RefreshCw,
@@ -7,9 +6,13 @@ import {
     TrendingUp,
     Wallet
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Swal from 'sweetalert2';
 import AdminLayout from '../../components/common/AdminLayout';
+import FinancialCharts from '../../components/financial/FinancialCharts';
+import api from '../../api/client';
+
+const DEFAULT_TREND_DAYS = 7;
 
 export default function DashboardOwner() {
   const [summary, setSummary] = useState({
@@ -21,6 +24,10 @@ export default function DashboardOwner() {
   });
   const [expenses, setExpenses] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [trendDays, setTrendDays] = useState(DEFAULT_TREND_DAYS);
+  const [trendData, setTrendData] = useState({ daily: [], expenseByCategory: [] });
+  const [trendLoading, setTrendLoading] = useState(true);
+  const [trendError, setTrendError] = useState('');
 
   // Form State Tambah Pengeluaran
   const [title, setTitle] = useState('');
@@ -29,44 +36,65 @@ export default function DashboardOwner() {
   const [note, setNote] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Fetch Ringkasan Keuangan & Pengeluaran
-  const fetchDashboardData = async () => {
+  const fetchDashboardData = useCallback(async () => {
+    setLoading(true);
     try {
-      setLoading(true);
       const [resSummary, resExpenses] = await Promise.all([
-        axios.get('http://localhost:5000/api/expenses/summary'),
-        axios.get('http://localhost:5000/api/expenses'),
+        api.get('/expenses/summary'),
+        api.get('/expenses'),
       ]);
 
       if (resSummary.data.success) setSummary(resSummary.data.data);
       if (resExpenses.data.success) setExpenses(resExpenses.data.data);
-    } catch (err) {
+    } catch (error) {
       Swal.fire({
         icon: 'error',
         title: 'Gagal Ambil Data',
-        text: 'Gagal mengambil data ringkasan keuangan toko.',
+        text: error.response?.data?.message || 'Gagal mengambil data ringkasan keuangan toko.',
         confirmColor: '#DC2626'
       });
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  const fetchFinancialTrend = useCallback(async (days = DEFAULT_TREND_DAYS) => {
+    setTrendLoading(true);
+    setTrendError('');
+    try {
+      const response = await api.get('/expenses/analytics/trend', { params: { days } });
+      if (response.data.success) setTrendData(response.data.data);
+    } catch (error) {
+      setTrendError(error.response?.data?.message || 'Grafik keuangan tidak dapat dimuat.');
+    } finally {
+      setTrendLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    fetchDashboardData();
-  }, []);
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      fetchDashboardData();
+      fetchFinancialTrend(DEFAULT_TREND_DAYS);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [fetchDashboardData, fetchFinancialTrend]);
 
   // Submit Pengeluaran Baru
   const handleAddExpense = async (e) => {
     e.preventDefault();
-    if (!title || !amount) {
+    if (!title.trim() || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
       Swal.fire({ icon: 'warning', title: 'Data Belum Lengkap', text: 'Judul dan Nominal wajib diisi!', confirmColor: '#DC2626' });
       return;
     }
 
     try {
       setIsSubmitting(true);
-      const res = await axios.post('http://localhost:5000/api/expenses', {
+      const res = await api.post('/expenses', {
         title,
         amount: parseFloat(amount),
         category,
@@ -84,12 +112,13 @@ export default function DashboardOwner() {
         setAmount('');
         setNote('');
         fetchDashboardData();
+        fetchFinancialTrend(trendDays);
       }
-    } catch (err) {
+    } catch (error) {
       Swal.fire({
         icon: 'error',
         title: 'Gagal Mencatat',
-        text: 'Terjadi kesalahan saat menyimpan data pengeluaran.',
+        text: error.response?.data?.message || 'Terjadi kesalahan saat menyimpan data pengeluaran.',
         confirmColor: '#DC2626'
       });
     } finally {
@@ -99,7 +128,7 @@ export default function DashboardOwner() {
 
   return (
     <AdminLayout>
-      <div className="max-w-7xl mx-auto space-y-6">
+      <div className="w-full space-y-6">
         
         {/* Header Dashboard */}
         <div className="flex justify-between items-center bg-white p-5 rounded-3xl border border-gray-100 shadow-sm">
@@ -110,7 +139,10 @@ export default function DashboardOwner() {
             </p>
           </div>
           <button
-            onClick={fetchDashboardData}
+            onClick={() => {
+              fetchDashboardData();
+              fetchFinancialTrend(trendDays);
+            }}
             className="p-2.5 text-gray-500 hover:text-red-600 rounded-xl hover:bg-gray-100 transition"
             title="Refresh Data"
           >
@@ -170,6 +202,18 @@ export default function DashboardOwner() {
           </div>
 
         </div>
+
+        <FinancialCharts
+          daily={trendData.daily}
+          expenseByCategory={trendData.expenseByCategory}
+          days={trendDays}
+          loading={trendLoading}
+          error={trendError}
+          onDaysChange={(days) => {
+            setTrendDays(days);
+            fetchFinancialTrend(days);
+          }}
+        />
 
         {/* ================= FORM CATAT PENGELUARAN & RIWAYAT ================= */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

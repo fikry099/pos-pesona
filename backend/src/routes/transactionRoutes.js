@@ -1,23 +1,25 @@
 // backend/src/routes/transactionRoutes.js
 const express = require('express');
 const router = express.Router();
+const { authenticate, authorize, optionalAuthenticate } = require('../middleware/auth');
 const {
   createTransaction,
   getAllTransactions,
+  getPendingOrdersCount,
+  getTransactionHistory,
   updateOrderStatus,
   approveOrder,
 } = require('../controllers/transactionController');
 
 // 1. Endpoint Checkout Transaksi (POS & Pre-Order Landing Page)
-router.post('/checkout', createTransaction);
+router.post('/checkout', optionalAuthenticate, createTransaction);
 
-// 2. Endpoint Ambil Seluruh Riwayat Transaksi
-router.get('/', getAllTransactions);
+router.get('/pending-count', authenticate, authorize('KASIR'), getPendingOrdersCount);
+router.get('/history', authenticate, authorize('KASIR'), getTransactionHistory);
+router.get('/', authenticate, authorize('KASIR'), getAllTransactions);
 
-// 3. Endpoint Update Status Transaksi Generik (Bisa ubah status/paymentStatus via req.body)
-router.patch('/:id/status', updateOrderStatus);
+router.patch('/:id/status', authenticate, authorize('KASIR'), updateOrderStatus);
 
-// 4. Endpoint Khusus Approve Pre-Order Masuk (Mengubah status menjadi APPROVED & paymentStatus PAID)
-router.patch('/:id/approve', approveOrder);
+router.patch('/:id/approve', authenticate, authorize('KASIR'), approveOrder);
 
 module.exports = router;

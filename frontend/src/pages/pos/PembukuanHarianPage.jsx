@@ -1,8 +1,8 @@
-import axios from 'axios';
 import { BookOpen, Calculator } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import Swal from 'sweetalert2';
 import AdminLayout from '../../components/common/AdminLayout';
+import api from '../../api/client';
 
 export default function PembukuanHarianPage() {
   const [cashRegister, setCashRegister] = useState('');
@@ -11,15 +11,27 @@ export default function PembukuanHarianPage() {
   useEffect(() => {
     const fetchTodaySales = async () => {
       try {
-        const res = await axios.get('http://localhost:5000/api/transactions');
+        const res = await api.get('/transactions');
         if (res.data.success) {
+          const today = new Date();
           const total = res.data.data
-            .filter((t) => t.status === 'APPROVED' || t.status === 'COMPLETED' || t.orderSource === 'POS')
+            .filter((transaction) => {
+              const date = new Date(transaction.createdAt);
+              return transaction.paymentStatus === 'PAID'
+                && transaction.status !== 'CANCELLED'
+                && date.getFullYear() === today.getFullYear()
+                && date.getMonth() === today.getMonth()
+                && date.getDate() === today.getDate();
+            })
             .reduce((acc, t) => acc + t.totalAmount, 0);
           setTotalSales(total);
         }
-      } catch (err) {
-        console.error(err);
+      } catch (error) {
+        Swal.fire({
+          icon: 'error',
+          title: 'Gagal Memuat Penjualan',
+          text: error.response?.data?.message || 'Tidak dapat mengambil transaksi hari ini.',
+        });
       }
     };
     fetchTodaySales();
@@ -27,14 +39,18 @@ export default function PembukuanHarianPage() {
 
   const handleMatchCash = (e) => {
     e.preventDefault();
-    const cashVal = parseFloat(cashRegister || 0);
+    const cashVal = Number(cashRegister);
+    if (!Number.isSafeInteger(cashVal) || cashVal < 0) {
+      Swal.fire({ icon: 'warning', title: 'Nominal Tidak Valid', text: 'Masukkan nominal rupiah berupa bilangan bulat.' });
+      return;
+    }
     const diff = cashVal - totalSales;
 
     if (diff === 0) {
       Swal.fire({
         icon: 'success',
         title: 'Pembukuan Sesuai! 🎉',
-        text: 'Uang di laci kasir cocok $100\%$ dengan catatan transaksi harian.',
+        text: 'Uang di laci kasir cocok 100% dengan catatan transaksi harian.',
         confirmColor: '#16A34A'
       });
     } else if (diff < 0) {
@@ -56,7 +72,7 @@ export default function PembukuanHarianPage() {
 
   return (
     <AdminLayout>
-      <div className>
+      <div className="w-full space-y-5">
         
         <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-xs">
           <h1 className="text-xl font-black text-gray-900 flex items-center gap-2"> 
@@ -93,6 +109,8 @@ export default function PembukuanHarianPage() {
               </label>
               <input
                 type="number"
+                min="0"
+                step="1"
                 required
                 placeholder="Contoh: 1500000"
                 value={cashRegister}

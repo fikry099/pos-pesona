@@ -1,4 +1,3 @@
-import axios from 'axios';
 import {
   Minus,
   Plus,
@@ -10,10 +9,12 @@ import {
 import { useEffect, useState } from 'react';
 import Swal from 'sweetalert2';
 import AdminLayout from '../../components/common/AdminLayout';
+import api from '../../api/client';
+import { getProductImageUrl, isChickenProduct } from '../../utils/productImage';
+import { mergeCartItem } from '../../utils/cart';
 
 export default function KasirPOS() {
   const [products, setProducts] = useState([]);
-  const [pendingOrdersCount, setPendingOrdersCount] = useState(0);
   const [cart, setCart] = useState([]);
   const [loading, setLoading] = useState(true);
   const [paymentMethod, setPaymentMethod] = useState('CASH');
@@ -25,27 +26,17 @@ export default function KasirPOS() {
   const [selectedVariant, setSelectedVariant] = useState('Dada');
   const [isVariantModalOpen, setIsVariantModalOpen] = useState(false);
 
-  // Fetch Data Produk & Jumlah Pending Orders untuk Badge Sidebar
+  // Fetch Data Produk
   const fetchData = async () => {
     try {
-      setLoading(true);
-      const [resProducts, resTransactions] = await Promise.all([
-        axios.get('http://localhost:5000/api/products'),
-        axios.get('http://localhost:5000/api/transactions'),
-      ]);
+      const resProducts = await api.get('/products');
 
       if (resProducts.data.success) setProducts(resProducts.data.data);
-      if (resTransactions.data.success) {
-        const pending = resTransactions.data.data.filter(
-          (t) => t.orderSource === 'LANDING_PAGE' && t.status === 'PENDING'
-        );
-        setPendingOrdersCount(pending.length);
-      }
-    } catch (err) {
+    } catch (error) {
       Swal.fire({
         icon: 'error',
         title: 'Gagal Koneksi Server',
-        text: 'Pastikan Back-End Express di Port 5000 aktif!',
+        text: error.response?.data?.message || 'Pastikan Back-End Express di Port 5000 aktif!',
         confirmColor: '#DC2626'
       });
     } finally {
@@ -54,7 +45,28 @@ export default function KasirPOS() {
   };
 
   useEffect(() => {
-    fetchData();
+    let active = true;
+    api.get('/products')
+      .then((resProducts) => {
+        if (!active) return;
+        if (resProducts.data.success) setProducts(resProducts.data.data);
+      })
+      .catch((error) => {
+        if (active) {
+          Swal.fire({
+            icon: 'error',
+            title: 'Gagal Koneksi Server',
+            text: error.response?.data?.message || 'Pastikan Back-End Express di Port 5000 aktif!',
+          });
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   // 1. Klik Tombol "+ Tambah Ke Nota" di Produk
@@ -65,41 +77,25 @@ export default function KasirPOS() {
     }
 
     // Cek apakah produk membutuhkan pilihan bagian potongan ayam
-    const lowerName = product.name ? product.name.toLowerCase() : '';
-    const isChickenProduct =
-      lowerName.includes('ayam') ||
-      lowerName.includes('campur') ||
-      lowerName.includes('geprek');
+    const requiresVariant = isChickenProduct(product.name);
 
     // Jika BUKAN produk ayam (misal: Es Teh Manis atau Nasi Putih), langsung masuk ke Nota Kasir
-    if (!isChickenProduct) {
-      setCart((prevCart) => {
-        const existingIndex = prevCart.findIndex(
-          (item) => item.productId === product.id && item.variantPiece === 'Standard'
-        );
-
-        if (existingIndex > -1) {
-          const updated = [...prevCart];
-          if (updated[existingIndex].qty + 1 > product.stock) {
-            Swal.fire({ icon: 'warning', title: 'Jumlah Melebihi Stok!', confirmColor: '#DC2626' });
-            return prevCart;
-          }
-          updated[existingIndex].qty += 1;
-          return updated;
-        } else {
-          return [
-            ...prevCart,
-            {
-              productId: product.id,
-              name: product.name,
-              price: product.price,
-              variantPiece: 'Standard',
-              qty: 1,
-              maxStock: product.stock,
-            },
-          ];
-        }
-      });
+    if (!requiresVariant) {
+      const reserved = cart
+        .filter((item) => item.productId === product.id)
+        .reduce((total, item) => total + item.qty, 0);
+      if (reserved >= product.stock) {
+        Swal.fire({ icon: 'warning', title: 'Jumlah Melebihi Stok!' });
+        return;
+      }
+      setCart((prevCart) => mergeCartItem(prevCart, {
+        productId: product.id,
+        name: product.name,
+        price: product.price,
+        variantPiece: 'Standard',
+        qty: 1,
+        maxStock: product.stock,
+      }));
       return;
     }
 
@@ -113,33 +109,21 @@ export default function KasirPOS() {
   const handleConfirmAddToCart = () => {
     if (!selectedProduct) return;
 
-    setCart((prevCart) => {
-      const existingIndex = prevCart.findIndex(
-        (item) => item.productId === selectedProduct.id && item.variantPiece === selectedVariant
-      );
-
-      if (existingIndex > -1) {
-        const updated = [...prevCart];
-        if (updated[existingIndex].qty + 1 > selectedProduct.stock) {
-          Swal.fire({ icon: 'warning', title: 'Jumlah Melebihi Stok!', confirmColor: '#DC2626' });
-          return prevCart;
-        }
-        updated[existingIndex].qty += 1;
-        return updated;
-      } else {
-        return [
-          ...prevCart,
-          {
-            productId: selectedProduct.id,
-            name: selectedProduct.name,
-            price: selectedProduct.price,
-            variantPiece: selectedVariant,
-            qty: 1,
-            maxStock: selectedProduct.stock,
-          },
-        ];
-      }
-    });
+    const reserved = cart
+      .filter((item) => item.productId === selectedProduct.id)
+      .reduce((total, item) => total + item.qty, 0);
+    if (reserved >= selectedProduct.stock) {
+      Swal.fire({ icon: 'warning', title: 'Jumlah Melebihi Stok!' });
+      return;
+    }
+    setCart((prevCart) => mergeCartItem(prevCart, {
+      productId: selectedProduct.id,
+      name: selectedProduct.name,
+      price: selectedProduct.price,
+      variantPiece: selectedVariant,
+      qty: 1,
+      maxStock: selectedProduct.stock,
+    }));
 
     setIsVariantModalOpen(false);
     setSelectedProduct(null);
@@ -147,6 +131,16 @@ export default function KasirPOS() {
 
   // Update Quantity di Nota
   const updateQty = (productId, variantPiece, delta) => {
+    if (delta > 0) {
+      const reserved = cart
+        .filter((item) => item.productId === productId)
+        .reduce((total, item) => total + item.qty, 0);
+      const maxStock = cart.find((item) => item.productId === productId)?.maxStock || 0;
+      if (reserved + delta > maxStock) {
+        Swal.fire({ icon: 'warning', title: 'Stok tidak mencukupi!' });
+        return;
+      }
+    }
     setCart((prevCart) =>
       prevCart
         .map((item) => {
@@ -186,7 +180,7 @@ export default function KasirPOS() {
         })),
       };
 
-      const res = await axios.post('http://localhost:5000/api/transactions/checkout', payload);
+      const res = await api.post('/transactions/checkout', payload);
 
       if (res.data.success) {
         const invoiceNo = res.data.data.invoiceNo;
@@ -221,8 +215,8 @@ export default function KasirPOS() {
   };
 
   return (
-    <AdminLayout pendingCount={pendingOrdersCount}>
-      <div className="max-w-7xl mx-auto space-y-5">
+    <AdminLayout>
+      <div className="w-full space-y-5">
         
         {/* Top Header POS Langsung */}
         <div className="flex justify-between items-center bg-white p-4 rounded-2xl shadow-2xs border border-gray-100">
@@ -232,7 +226,10 @@ export default function KasirPOS() {
           </div>
 
           <button
-            onClick={fetchData}
+            onClick={() => {
+              setLoading(true);
+              fetchData();
+            }}
             className="p-2 text-gray-500 hover:text-red-600 rounded-lg hover:bg-gray-100 transition flex items-center gap-1.5 text-xs font-bold"
             title="Refresh Data Menu"
           >
@@ -256,6 +253,12 @@ export default function KasirPOS() {
                     className="bg-white border border-gray-100 rounded-2xl p-3.5 shadow-2xs hover:shadow-md transition flex flex-col justify-between"
                   >
                     <div>
+                      <img
+                        src={getProductImageUrl(product)}
+                        alt={product.name}
+                        className="mb-2 h-24 w-full rounded-xl object-cover"
+                        loading="lazy"
+                      />
                       <span className="text-[9px] font-black uppercase tracking-wider bg-orange-100 text-orange-800 px-2 py-0.5 rounded-md">
                         {product.category}
                       </span>

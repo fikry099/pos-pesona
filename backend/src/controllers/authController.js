@@ -1,49 +1,51 @@
-const { PrismaClient } = require('@prisma/client');
-const prisma = new PrismaClient();
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-
-const JWT_SECRET = process.env.JWT_SECRET || 'pesona_secret_key_123';
+const prisma = require('../config/prisma');
+const { HttpError, respondWithError } = require('../utils/httpError');
 
 const login = async (req, res) => {
   try {
-    const { username, password } = req.body;
+    const username = typeof req.body.username === 'string' ? req.body.username.trim() : '';
+    const password = typeof req.body.password === 'string' ? req.body.password : '';
 
     if (!username || !password) {
-      return res.status(400).json({ success: false, message: 'Username dan password wajib diisi!' });
+      throw new HttpError(400, 'Username dan password wajib diisi.');
     }
 
-    // Cari user berdasarkan username
-    const user = await prisma.user.findUnique({
-      where: { username },
-    });
-
-    if (!user) {
-      return res.status(404).json({ success: false, message: 'Username tidak ditemukan!' });
-    }
-
-    // Cek password (bisa plaintext awal atau bcrypt)
-    let isPasswordValid = false;
-    if (user.password.startsWith('$2a$') || user.password.startsWith('$2b$')) {
-      isPasswordValid = await bcrypt.compare(password, user.password);
-    } else {
-      isPasswordValid = user.password === password; // fallback pencocokan biasa
-    }
-
-    if (!isPasswordValid) {
-      return res.status(401).json({ success: false, message: 'Password salah!' });
-    }
-
-    // Generate Token JWT
-    const token = jwt.sign(
-      { id: user.id, name: user.name, role: user.role },
-      JWT_SECRET,
-      { expiresIn: '1d' }
+    const user = await prisma.user.findUnique({ where: { username } });
+    const isBcryptHash = user && /^\$2[aby]\$\d\d\$/.test(user.password);
+    const passwordMatches = user && (
+      isBcryptHash
+        ? await bcrypt.compare(password, user.password)
+        : password === user.password
     );
 
-    res.json({
+    if (!passwordMatches) {
+      throw new HttpError(401, 'Username atau password salah.');
+    }
+
+    if (!isBcryptHash) {
+      const hashedPassword = await bcrypt.hash(password, 12);
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { password: hashedPassword },
+      });
+    }
+
+    const secret = process.env.JWT_SECRET;
+    if (!secret || secret.length < 32) {
+      throw new HttpError(503, 'Autentikasi belum dikonfigurasi dengan aman di server.');
+    }
+
+    const token = jwt.sign(
+      { id: user.id, role: user.role },
+      secret,
+      { expiresIn: '1d' },
+    );
+
+    return res.json({
       success: true,
-      message: 'Login berhasil!',
+      message: 'Login berhasil.',
       data: {
         token,
         user: {
@@ -55,7 +57,7 @@ const login = async (req, res) => {
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    return respondWithError(res, error, 'login');
   }
 };
 

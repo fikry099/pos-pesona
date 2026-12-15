@@ -1,102 +1,423 @@
-import { useState, useEffect } from 'react';
-import axios from 'axios';
-import { History, RefreshCw, FileText, ShoppingBag } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  History,
+  RefreshCw,
+  RotateCcw,
+  Search,
+} from 'lucide-react';
 import AdminLayout from '../../components/common/AdminLayout';
+import api from '../../api/client';
+
+const initialFilters = {
+  search: '',
+  status: '',
+  orderSource: '',
+  paymentMethod: '',
+  dateFrom: '',
+  dateTo: '',
+};
+
+const pageSizeOptions = [10, 20, 50, 100];
+const currencyFormatter = new Intl.NumberFormat('id-ID');
+const dateFormatter = new Intl.DateTimeFormat('id-ID', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+  timeZone: 'Asia/Makassar',
+});
+
+const sourceLabels = {
+  POS: 'Kasir POS',
+  LANDING_PAGE: 'Landing Page',
+  GRAB_FOOD: 'GrabFood',
+  SHOPEE_FOOD: 'ShopeeFood',
+  GO_FOOD: 'GoFood',
+};
+
+const statusLabels = {
+  PENDING: 'Menunggu',
+  APPROVED: 'Disetujui',
+  PROCESSING: 'Diproses',
+  COMPLETED: 'Selesai',
+  CANCELLED: 'Dibatalkan',
+};
+
+const statusStyles = {
+  PENDING: 'bg-amber-50 text-amber-700',
+  APPROVED: 'bg-blue-50 text-blue-700',
+  PROCESSING: 'bg-violet-50 text-violet-700',
+  COMPLETED: 'bg-emerald-50 text-emerald-700',
+  CANCELLED: 'bg-red-50 text-red-700',
+};
+
+const inputClassName = 'w-full rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none transition focus:border-red-300 focus:ring-2 focus:ring-red-100';
 
 export default function RiwayatTransaksiPage() {
   const [transactions, setTransactions] = useState([]);
+  const [draftFilters, setDraftFilters] = useState(initialFilters);
+  const [filters, setFilters] = useState(initialFilters);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [pagination, setPagination] = useState({
+    page: 1,
+    pageSize: 20,
+    totalItems: 0,
+    totalPages: 0,
+    hasPreviousPage: false,
+    hasNextPage: false,
+  });
   const [loading, setLoading] = useState(true);
-
-  const fetchTransactions = async () => {
-    try {
-      setLoading(true);
-      const res = await axios.get('http://localhost:5000/api/transactions');
-      if (res.data.success) {
-        setTransactions(res.data.data);
-      }
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const [errorMessage, setErrorMessage] = useState('');
 
   useEffect(() => {
-    fetchTransactions();
-  }, []);
+    let active = true;
+    api.get('/transactions/history', {
+      params: { ...filters, page, pageSize },
+    })
+      .then((response) => {
+        if (!response.data.success) {
+          throw new Error(response.data.message || 'Gagal mengambil riwayat transaksi.');
+        }
+        if (active) {
+          setTransactions(response.data.data);
+          setPagination(response.data.pagination);
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          setErrorMessage(
+            error.response?.data?.message
+              || error.message
+              || 'Terjadi kesalahan saat mengambil transaksi.',
+          );
+          setTransactions([]);
+          setPagination({
+            page: 1,
+            pageSize,
+            totalItems: 0,
+            totalPages: 0,
+            hasPreviousPage: false,
+            hasNextPage: false,
+          });
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [filters, page, pageSize, refreshKey]);
+
+  const handleFilterChange = (event) => {
+    const { name, value } = event.target;
+    setDraftFilters((current) => ({ ...current, [name]: value }));
+  };
+
+  const applyFilters = (event) => {
+    event.preventDefault();
+    setLoading(true);
+    setErrorMessage('');
+    setPage(1);
+    setFilters({ ...draftFilters, search: draftFilters.search.trim() });
+  };
+
+  const resetFilters = () => {
+    setLoading(true);
+    setErrorMessage('');
+    setDraftFilters({ ...initialFilters });
+    setFilters({ ...initialFilters });
+    setPage(1);
+  };
+
+  const refreshTransactions = () => {
+    setLoading(true);
+    setErrorMessage('');
+    setRefreshKey((current) => current + 1);
+  };
+
+  const goToPage = (nextPage) => {
+    setLoading(true);
+    setErrorMessage('');
+    setPage(nextPage);
+  };
+
+  const changePageSize = (event) => {
+    setLoading(true);
+    setErrorMessage('');
+    setPage(1);
+    setPageSize(Number(event.target.value));
+  };
+
+  const firstItem = pagination.totalItems === 0
+    ? 0
+    : ((pagination.page - 1) * pagination.pageSize) + 1;
+  const lastItem = Math.min(pagination.page * pagination.pageSize, pagination.totalItems);
+  const pageCount = Math.max(pagination.totalPages, 1);
 
   return (
     <AdminLayout>
-      <div className="max-w-7xl mx-auto space-y-5">
-        
-        {/* Header */}
-        <div className="flex justify-between items-center bg-white p-5 rounded-2xl border border-gray-100 shadow-xs">
+      <div className="w-full space-y-5">
+        <div className="flex items-center justify-between gap-4 rounded-2xl border border-gray-100 bg-white p-5 shadow-xs">
           <div>
-            <h1 className="text-xl font-black text-gray-900 flex items-center gap-2">
-              <History className="w-5 h-5 text-red-600" />
+            <h1 className="flex items-center gap-2 text-xl font-black text-gray-900">
+              <History className="h-5 w-5 text-red-600" />
               Riwayat Transaksi Penjualan
             </h1>
-            <p className="text-xs text-gray-500 mt-0.5">
-              Daftar pencatatan histori seluruh pesanan masuk dari Kasir POS dan Pre-Order Website
+            <p className="mt-1 text-sm text-gray-500">
+              Cari dan filter transaksi kasir maupun pre-order.
             </p>
           </div>
           <button
-            onClick={fetchTransactions}
-            className="p-2 text-gray-500 hover:text-red-600 rounded-lg hover:bg-gray-100 transition"
-            title="Refresh Data"
+            type="button"
+            onClick={refreshTransactions}
+            disabled={loading}
+            className="shrink-0 rounded-lg p-2 text-gray-500 transition hover:bg-gray-100 hover:text-red-600 disabled:opacity-60"
+            title="Muat ulang riwayat"
+            aria-label="Muat ulang riwayat transaksi"
           >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
         </div>
 
-        {/* Tabel Riwayat */}
-        <div className="bg-white rounded-2xl border border-gray-100 shadow-xs overflow-hidden">
+        <form
+          onSubmit={applyFilters}
+          className="rounded-2xl border border-gray-100 bg-white p-4 shadow-xs sm:p-5"
+        >
+          <div className="grid items-end gap-x-3 gap-y-4 sm:grid-cols-2 xl:grid-cols-4">
+            <label className="space-y-2 text-xs font-bold text-gray-600">
+              Cari invoice / pelanggan
+              <span className="relative block">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                <input
+                  type="search"
+                  name="search"
+                  maxLength={100}
+                  value={draftFilters.search}
+                  onChange={handleFilterChange}
+                  placeholder="Contoh: INV-2026 atau nama"
+                  className={`${inputClassName} pl-9`}
+                />
+              </span>
+            </label>
+
+            <label className="space-y-2 text-xs font-bold text-gray-600">
+              Status transaksi
+              <select
+                name="status"
+                value={draftFilters.status}
+                onChange={handleFilterChange}
+                className={inputClassName}
+              >
+                <option value="">Semua status</option>
+                {Object.entries(statusLabels).map(([value, label]) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
+            </label>
+
+            <label className="space-y-2 text-xs font-bold text-gray-600">
+              Sumber pesanan
+              <select
+                name="orderSource"
+                value={draftFilters.orderSource}
+                onChange={handleFilterChange}
+                className={inputClassName}
+              >
+                <option value="">Semua sumber</option>
+                {Object.entries(sourceLabels).map(([value, label]) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
+            </label>
+
+            <label className="space-y-2 text-xs font-bold text-gray-600">
+              Metode pembayaran
+              <select
+                name="paymentMethod"
+                value={draftFilters.paymentMethod}
+                onChange={handleFilterChange}
+                className={inputClassName}
+              >
+                <option value="">Semua metode</option>
+                <option value="CASH">Tunai</option>
+                <option value="QRIS">QRIS</option>
+              </select>
+            </label>
+
+            <label className="space-y-2 text-xs font-bold text-gray-600">
+              Dari tanggal
+              <input
+                type="date"
+                name="dateFrom"
+                value={draftFilters.dateFrom}
+                onChange={handleFilterChange}
+                className={inputClassName}
+              />
+            </label>
+
+            <label className="space-y-2 text-xs font-bold text-gray-600">
+              Sampai tanggal
+              <input
+                type="date"
+                name="dateTo"
+                value={draftFilters.dateTo}
+                onChange={handleFilterChange}
+                className={inputClassName}
+              />
+            </label>
+            <div className="flex items-end justify-end gap-2 sm:col-span-2 xl:col-span-2">
+              <button
+                type="button"
+                onClick={resetFilters}
+                disabled={loading}
+                className="inline-flex items-center gap-2 rounded-xl bg-gray-100 px-4 py-2.5 text-sm font-bold text-gray-600 transition hover:bg-gray-200 disabled:opacity-60"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Reset
+              </button>
+              <button
+                type="submit"
+                disabled={loading}
+                className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-red-700 disabled:opacity-60"
+              >
+                <Search className="h-3.5 w-3.5" />
+                Terapkan filter
+              </button>
+            </div>
+          </div>
+        </form>
+
+        {errorMessage && (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-100 bg-red-50 p-4 text-sm text-red-800">
+            <span>{errorMessage}</span>
+            <button
+              type="button"
+              onClick={refreshTransactions}
+              className="rounded-lg bg-white px-3 py-2 text-xs font-bold text-red-700 shadow-sm"
+            >
+              Coba lagi
+            </button>
+          </div>
+        )}
+
+        <div className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-4 py-3.5 sm:px-5">
+            <p className="text-sm font-semibold text-gray-500" aria-live="polite">
+              {loading
+                ? 'Memuat transaksi...'
+                : `Menampilkan ${firstItem}–${lastItem} dari ${pagination.totalItems} transaksi`}
+            </p>
+            <label className="flex items-center gap-2 text-sm font-semibold text-gray-500">
+              Baris per halaman
+              <select
+                value={pageSize}
+                onChange={changePageSize}
+                disabled={loading}
+                className="rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-sm text-gray-700"
+              >
+                {pageSizeOptions.map((size) => (
+                  <option key={size} value={size}>{size}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-gray-600">
-              <thead className="bg-gray-50 font-bold uppercase text-[10px] text-gray-400">
+            <table className="w-full min-w-[900px] text-left text-sm text-gray-600">
+              <thead className="bg-gray-50 text-xs font-bold uppercase text-gray-500">
                 <tr>
-                  <th className="p-3.5">No. Invoice</th>
-                  <th className="p-3.5">Tanggal & Jam</th>
-                  <th className="p-3.5">Sumber Pesanan</th>
-                  <th className="p-3.5">Metode Bayar</th>
-                  <th className="p-3.5">Status</th>
-                  <th className="p-3.5 text-right">Total Transaksi</th>
+                  <th className="p-4">No. Invoice</th>
+                  <th className="p-4">Tanggal &amp; Jam</th>
+                  <th className="p-4">Pelanggan</th>
+                  <th className="p-4">Sumber Pesanan</th>
+                  <th className="p-4">Metode Bayar</th>
+                  <th className="p-4">Status</th>
+                  <th className="p-4 text-right">Total Transaksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 font-medium">
-                {transactions.length === 0 ? (
+                {loading ? (
                   <tr>
-                    <td colSpan="6" className="text-center py-8 text-gray-400">Belum ada riwayat transaksi</td>
+                    <td colSpan={7} className="py-12 text-center text-gray-400">
+                      <span className="inline-flex items-center gap-2">
+                        <RefreshCw className="h-4 w-4 animate-spin" />
+                        Memuat transaksi...
+                      </span>
+                    </td>
                   </tr>
-                ) : (
-                  transactions.map((t) => (
-                    <tr key={t.id} className="hover:bg-gray-50/50">
-                      <td className="p-3.5 font-mono font-bold text-red-600">{t.invoiceNo}</td>
-                      <td className="p-3.5 text-gray-500">{new Date(t.createdAt).toLocaleString('id-ID')}</td>
-                      <td className="p-3.5">
-                        <span className={`px-2 py-0.5 rounded font-extrabold text-[10px] ${
-                          t.orderSource === 'POS' ? 'bg-blue-50 text-blue-700' : 'bg-orange-50 text-orange-700'
-                        }`}>
-                          {t.orderSource}
-                        </span>
-                      </td>
-                      <td className="p-3.5 font-bold text-gray-700">{t.paymentMethod}</td>
-                      <td className="p-3.5">
-                        <span className="bg-emerald-50 text-emerald-700 font-black text-[10px] px-2 py-0.5 rounded-md">
-                          {t.status}
-                        </span>
-                      </td>
-                      <td className="p-3.5 text-right font-black text-gray-900">
-                        Rp {t.totalAmount.toLocaleString('id-ID')}
-                      </td>
-                    </tr>
-                  ))
-                )}
+                ) : transactions.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-12 text-center text-gray-400">
+                      Tidak ada transaksi yang sesuai dengan filter.
+                    </td>
+                  </tr>
+                ) : transactions.map((transaction) => (
+                  <tr key={transaction.id} className="hover:bg-gray-50/60">
+                    <td className="p-4 font-mono font-bold text-red-600">{transaction.invoiceNo}</td>
+                    <td className="whitespace-nowrap p-4 text-gray-500">
+                      {dateFormatter.format(new Date(transaction.createdAt))}
+                    </td>
+                    <td className="p-4">{transaction.customerName || 'Pelanggan POS'}</td>
+                    <td className="p-4">
+                      <span className={`rounded px-2 py-1 text-xs font-extrabold ${
+                        transaction.orderSource === 'POS'
+                          ? 'bg-blue-50 text-blue-700'
+                          : 'bg-orange-50 text-orange-700'
+                      }`}>
+                        {sourceLabels[transaction.orderSource] || transaction.orderSource}
+                      </span>
+                    </td>
+                    <td className="p-4 font-bold text-gray-700">
+                      {transaction.paymentMethod === 'CASH' ? 'Tunai' : transaction.paymentMethod}
+                    </td>
+                    <td className="p-4">
+                      <span className={`rounded-md px-2 py-1 text-xs font-black ${
+                        statusStyles[transaction.status] || 'bg-gray-100 text-gray-600'
+                      }`}>
+                        {statusLabels[transaction.status] || transaction.status}
+                      </span>
+                    </td>
+                    <td className="whitespace-nowrap p-4 text-right font-black text-gray-900">
+                      Rp {currencyFormatter.format(transaction.totalAmount)}
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
-        </div>
 
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 px-4 py-3.5 sm:px-5">
+            <p className="text-sm font-semibold text-gray-500">
+              Halaman {pagination.page} dari {pageCount}
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => goToPage(pagination.page - 1)}
+                disabled={loading || !pagination.hasPreviousPage}
+                className="inline-flex items-center gap-1 rounded-lg border border-gray-200 px-3 py-2 text-sm font-bold text-gray-600 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
+                aria-label="Halaman sebelumnya"
+              >
+                <ChevronLeft className="h-4 w-4" />
+                Sebelumnya
+              </button>
+              <button
+                type="button"
+                onClick={() => goToPage(pagination.page + 1)}
+                disabled={loading || !pagination.hasNextPage}
+                className="inline-flex items-center gap-1 rounded-lg border border-gray-200 px-3 py-2 text-sm font-bold text-gray-600 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
+                aria-label="Halaman berikutnya"
+              >
+                Berikutnya
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
     </AdminLayout>
   );

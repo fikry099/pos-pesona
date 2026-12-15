@@ -1,1 +1,215 @@
 @import "tailwindcss";
+
+.reveal-on-scroll {
+  opacity: 0;
+  transform: translate3d(0, 24px, 0);
+  transition:
+    opacity 650ms ease var(--reveal-delay, 0ms),
+    transform 650ms ease var(--reveal-delay, 0ms);
+}
+
+.reveal-on-scroll.is-visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+.menu-marquee {
+  container-type: inline-size;
+  width: 100%;
+  overflow: hidden;
+}
+
+.menu-category-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.menu-category-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.menu-marquee-track {
+  display: flex;
+  width: max-content;
+  transform: translateX(calc(-50% + var(--menu-marquee-offset, 0px)));
+  transition: transform 650ms ease-in-out;
+}
+
+.menu-marquee-track-static {
+  transform: none;
+  transition: none;
+}
+
+.menu-marquee-group {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 1.5rem;
+  padding-right: 1.5rem;
+}
+
+@keyframes loginDeckFloat {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+
+  50% {
+    translate: 0 -8px;
+  }
+}
+
+.login-chicken-pattern {
+  background-image: url('/logo-kepala-ayam.png');
+  background-repeat: repeat;
+  background-size: 220px 220px;
+  animation: loginChickenPatternFloat 40s ease-in-out infinite;
+}
+
+@keyframes loginChickenPatternFloat {
+  0%,
+  100% {
+    background-position: 0 0;
+  }
+
+  50% {
+    background-position: 100px 100px;
+  }
+}
+
+.login-image-deck article:nth-child(1) {
+  animation: loginDeckFloat 6.5s ease-in-out -2.2s infinite;
+}
+
+.login-image-deck article:nth-child(2) {
+  animation: loginDeckFloat 6.5s ease-in-out -4.4s infinite;
+}
+
+.login-image-deck article:nth-child(3) {
+  animation: loginDeckFloat 6.5s ease-in-out infinite;
+}
+
+.menu-marquee-card {
+  min-width: 0;
+  flex: 0 0 calc(100cqw - 1.5rem);
+}
+
+@media (min-width: 520px) {
+  .menu-marquee-card {
+    flex-basis: calc((100cqw - 1.5rem) / 2);
+  }
+}
+
+@media (min-width: 768px) {
+  .menu-marquee-card {
+    flex-basis: calc((100cqw - 3rem) / 3);
+  }
+}
+
+@media (min-width: 1280px) {
+  .menu-marquee-card {
+    flex-basis: calc((100cqw - 4.5rem) / 4);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal-on-scroll,
+  .reveal-on-scroll.is-visible {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+
+  .login-image-deck article {
+    animation: none;
+    translate: none;
+  }
+
+  .login-chicken-pattern {
+    animation: none;
+  }
+
+  .menu-marquee {
+    overflow-x: auto;
+  }
+
+  .menu-marquee-track {
+    transform: none;
+    transition: none;
+  }
+}
+
+@media (max-height: 800px) {
+  .login-image-deck {
+    display: none !important;
+  }
+
+  .login-form-panel {
+    padding-block: 1.25rem;
+  }
+
+  .login-compact-hide {
+    display: none !important;
+  }
+
+  .login-card {
+    padding: 1.25rem;
+  }
+
+  .login-card-header {
+    margin-bottom: 1rem;
+  }
+
+  .login-card-form {
+    row-gap: 1rem;
+  }
+
+  .login-card-field label {
+    margin-bottom: 0.375rem;
+  }
+
+  .login-card-input,
+  .login-card-submit {
+    padding-block: 0.625rem;
+  }
+}
+
+@media (max-height: 800px) and (min-width: 1280px) {
+  .login-image-deck {
+    display: block !important;
+    height: 355px;
+    max-width: 330px;
+    top: 70%;
+    width: 45%;
+  }
+}
+
+@media (max-height: 700px) {
+  .login-form-panel {
+    padding-block: 0.75rem;
+  }
+
+  .login-compact-hide {
+    display: none !important;
+  }
+
+  .login-card {
+    padding: 0.75rem;
+  }
+
+  .login-card-header {
+    margin-bottom: 0.75rem;
+  }
+
+  .login-card-form {
+    row-gap: 0.75rem;
+  }
+
+  .login-card-field label {
+    margin-bottom: 0.25rem;
+  }
+
+  .login-card-input,
+  .login-card-submit {
+    padding-block: 0.5rem;
+  }
+}

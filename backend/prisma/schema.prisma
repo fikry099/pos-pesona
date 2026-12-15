@@ -60,6 +60,27 @@ enum StockLogType {
   OUT
 }
 
+enum IngredientUnit {
+  GRAM
+  MILLILITER
+  PIECE
+}
+
+enum IngredientPurchaseUnit {
+  GRAM
+  KILOGRAM
+  MILLILITER
+  LITER
+  PIECE
+}
+
+enum IngredientMovementType {
+  PURCHASE
+  RECIPE_CONSUMPTION
+  ADJUSTMENT_IN
+  ADJUSTMENT_OUT
+}
+
 enum ExpenseCategory {
   OPERATIONAL
   BUMBU_TAMBAHAN
@@ -84,17 +105,21 @@ model User {
 }
 
 model Product {
-  id        String   @id @default(uuid())
-  name      String
-  price     Float    // Harga Jual
-  cogs      Float    // HPP / Modal Bahan
-  stock     Int      @default(0)
-  category  String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id          String    @id @default(uuid())
+  name        String
+  price       Float // Harga Jual
+  cogs        Float // HPP / Modal Bahan
+  stock       Int       @default(0)
+  category    String?
+  description String?   @db.Text
+  imageUrl    String?
+  deletedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
   transactionDetails TransactionDetail[]
   stockLogs          StockLog[]
+  recipe             MenuRecipe?
 }
 
 model StockLog {
@@ -108,40 +133,140 @@ model StockLog {
   product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
 }
 
+model Ingredient {
+  id              String         @id @default(uuid())
+  name            String         @unique @db.VarChar(120)
+  baseUnit        IngredientUnit
+  stock           Decimal        @default(0) @db.Decimal(12, 3)
+  minimumStock    Decimal        @default(0) @db.Decimal(12, 3)
+  averageUnitCost Decimal?       @db.Decimal(14, 4)
+  isArchived      Boolean        @default(false)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  recipeItems   MenuRecipeIngredient[]
+  purchaseItems IngredientPurchaseItem[]
+  movements     IngredientMovement[]
+
+  @@index([isArchived, name])
+}
+
+model MenuRecipe {
+  id        String   @id @default(uuid())
+  productId String   @unique
+  isActive  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  product     Product                @relation(fields: [productId], references: [id], onDelete: Cascade)
+  ingredients MenuRecipeIngredient[]
+}
+
+model MenuRecipeIngredient {
+  id           String  @id @default(uuid())
+  recipeId     String
+  ingredientId String
+  quantity     Decimal @db.Decimal(12, 3)
+
+  recipe     MenuRecipe @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+  ingredient Ingredient @relation(fields: [ingredientId], references: [id], onDelete: Restrict)
+
+  @@unique([recipeId, ingredientId])
+  @@index([ingredientId])
+}
+
+model IngredientPurchase {
+  id           String   @id @default(uuid())
+  purchaseNo   String   @unique
+  supplierName String?  @db.VarChar(150)
+  invoiceNo    String?  @db.VarChar(100)
+  note         String?  @db.Text
+  receivedAt   DateTime @default(now())
+  totalCost    Decimal  @db.Decimal(14, 2)
+  createdAt    DateTime @default(now())
+
+  items     IngredientPurchaseItem[]
+  movements IngredientMovement[]
+
+  @@index([receivedAt, id])
+}
+
+model IngredientPurchaseItem {
+  id           String                 @id @default(uuid())
+  purchaseId   String
+  ingredientId String
+  quantity     Decimal                @db.Decimal(12, 3)
+  purchaseUnit IngredientPurchaseUnit
+  baseQuantity Decimal                @db.Decimal(12, 3)
+  totalCost    Decimal                @db.Decimal(14, 2)
+
+  purchase   IngredientPurchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  ingredient Ingredient         @relation(fields: [ingredientId], references: [id], onDelete: Restrict)
+
+  @@index([ingredientId, purchaseId])
+}
+
+model IngredientMovement {
+  id            String                 @id @default(uuid())
+  ingredientId  String
+  type          IngredientMovementType
+  quantity      Decimal                @db.Decimal(12, 3)
+  unitCost      Decimal?               @db.Decimal(14, 4)
+  purchaseId    String?
+  transactionId String?
+  note          String?                @db.VarChar(191)
+  createdAt     DateTime               @default(now())
+
+  ingredient  Ingredient          @relation(fields: [ingredientId], references: [id], onDelete: Restrict)
+  purchase    IngredientPurchase? @relation(fields: [purchaseId], references: [id], onDelete: SetNull)
+  transaction Transaction?        @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+
+  @@index([ingredientId, createdAt, id])
+  @@index([type, createdAt])
+  @@index([transactionId])
+}
+
 model Transaction {
-  id              String        @id @default(uuid())
-  invoiceNo       String        @unique
-  orderType       OrderType     @default(DINE_IN)
-  orderSource     OrderSource   @default(POS)
-  shippingType    ShippingType  @default(PICKUP)
-  totalAmount     Float         // Total Omzet
-  totalCogs       Float         // Total Modal / HPP
-  paymentMethod   PaymentMethod @default(CASH)
-  paymentStatus   PaymentStatus @default(PENDING)
-  status          OrderStatus   @default(PENDING)
+  id            String        @id @default(uuid())
+  invoiceNo     String        @unique
+  orderType     OrderType     @default(DINE_IN)
+  orderSource   OrderSource   @default(POS)
+  shippingType  ShippingType  @default(PICKUP)
+  totalAmount   Float // Total Omzet
+  totalCogs     Float // Total Modal / HPP
+  paymentMethod PaymentMethod @default(CASH)
+  paymentStatus PaymentStatus @default(PENDING)
+  status        OrderStatus   @default(PENDING)
 
   // Field Khusus Pre-Order Landing Page / Delivery
   customerName    String?
   customerPhone   String?
-  shippingAddress String?       @db.Text
+  shippingAddress String?   @db.Text
   pickupTime      DateTime?
 
-  cashierId       String?
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
+  cashierId             String?
+  ingredientsConsumedAt DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
-  cashier User?               @relation(fields: [cashierId], references: [id])
-  details TransactionDetail[]
+  cashier             User?                @relation(fields: [cashierId], references: [id])
+  details             TransactionDetail[]
+  ingredientMovements IngredientMovement[]
+
+  @@index([createdAt, id])
+  @@index([status, createdAt])
+  @@index([orderSource, createdAt])
+  @@index([orderSource, status])
 }
 
 model TransactionDetail {
-  id            String   @id @default(uuid())
+  id            String  @id @default(uuid())
   transactionId String
   productId     String
-  variantPiece  String?  // Potongan Ayam (misal: "Dada", "Paha", "Sayap")
+  variantPiece  String? // Potongan Ayam (misal: "Dada", "Paha", "Sayap")
   qty           Int
-  price         Float    // Harga Jual saat Transaksi
-  subtotal      Float    // qty * price
+  price         Float // Harga Jual saat Transaksi
+  subtotal      Float // qty * price
 
   transaction Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
   product     Product     @relation(fields: [productId], references: [id])
@@ -155,4 +280,6 @@ model Expense {
   date      DateTime        @default(now())
   note      String?
   createdAt DateTime        @default(now())
+
+  @@index([date])
 }

@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import axios from 'axios';
 import Swal from 'sweetalert2';
 import { X, ShoppingBag, Truck, Store, User, Phone, MapPin, Clock, ArrowRight, Utensils } from 'lucide-react';
 import { generateWAOrderLink } from '../../utils/waHelper';
+import { publicApi } from '../../api/client';
+import { isChickenProduct } from '../../utils/productImage';
 
 export default function CartDrawer({ isOpen, onClose, cart, updateQty, updateVariant, clearCart }) {
   const [shippingType, setShippingType] = useState('DELIVERY');
@@ -70,7 +71,7 @@ export default function CartDrawer({ isOpen, onClose, cart, updateQty, updateVar
         })),
       };
 
-      const res = await axios.post('http://localhost:5000/api/transactions/checkout', payload);
+      const res = await publicApi.post('/transactions/checkout', payload);
 
       if (res.data.success) {
         const transactionData = res.data.data;
@@ -188,7 +189,7 @@ export default function CartDrawer({ isOpen, onClose, cart, updateQty, updateVar
                   shippingType === 'DELIVERY' ? 'max-h-[125px]' : 'max-h-[180px]'
                 }`}>
                   {cart.map((item) => (
-                    <div key={item.productId} className="bg-orange-50/40 p-2.5 rounded-2xl border border-orange-100/80 space-y-1.5">
+                    <div key={`${item.productId}-${item.variantPiece}`} className="bg-orange-50/40 p-2.5 rounded-2xl border border-orange-100/80 space-y-1.5">
                       <div className="flex justify-between items-center">
                         <div className="flex-1 pr-2">
                           <p className="font-extrabold text-gray-800 text-xs">{item.name}</p>
@@ -197,18 +198,18 @@ export default function CartDrawer({ isOpen, onClose, cart, updateQty, updateVar
                           </p>
                         </div>
                         <div className="flex items-center gap-2 bg-white px-2 py-0.5 rounded-xl border border-gray-200">
-                          <button type="button" onClick={() => updateQty(item.productId, -1)} className="font-bold text-gray-500 hover:text-red-600">-</button>
+                          <button type="button" onClick={() => updateQty(item.productId, item.variantPiece, -1)} className="font-bold text-gray-500 hover:text-red-600">-</button>
                           <span className="font-extrabold text-xs w-4 text-center">{item.qty}</span>
-                          <button type="button" onClick={() => updateQty(item.productId, 1)} className="font-bold text-gray-500 hover:text-red-600">+</button>
+                          <button type="button" onClick={() => updateQty(item.productId, item.variantPiece, 1)} className="font-bold text-gray-500 hover:text-red-600">+</button>
                         </div>
                       </div>
 
-                      {(item.name.toLowerCase().includes('ayam') || item.name.toLowerCase().includes('campur') || item.name.toLowerCase().includes('geprek')) && (
+                      {isChickenProduct(item.name) && (
                         <div className="pt-1.5 border-t border-orange-100/80 flex items-center justify-between text-[11px]">
                           <span className="text-gray-500 font-semibold">Bagian Ayam:</span>
                           <select
                             value={item.variantPiece || 'Dada'}
-                            onChange={(e) => updateVariant && updateVariant(item.productId, e.target.value)}
+                            onChange={(e) => updateVariant && updateVariant(item.productId, item.variantPiece, e.target.value)}
                             className="bg-white border border-gray-200 rounded-lg text-xs px-2 py-0.5 font-bold text-gray-700 focus:outline-none focus:border-red-500"
                           >
                             <option value="Dada">Dada (Banyak Daging)</option>

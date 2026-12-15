@@ -1,93 +1,141 @@
-// src/controllers/expenseController.js
 const prisma = require('../config/prisma');
+const { HttpError, respondWithError } = require('../utils/httpError');
+const {
+  buildFinancialTrend,
+  getWitaDateRange,
+  parseTrendDays,
+} = require('../utils/financialTrend');
 
-// 1. TAMBAH PENGELUARAN BARU
+const expenseCategories = new Set(['OPERATIONAL', 'BUMBU_TAMBAHAN', 'GAJI', 'LAINNYA']);
+
 const createExpense = async (req, res) => {
   try {
-    const { title, category, amount, note } = req.body;
+    const title = typeof req.body.title === 'string' ? req.body.title.trim() : '';
+    const amount = Number(req.body.amount);
+    const category = req.body.category || 'OPERATIONAL';
+    const note = typeof req.body.note === 'string' ? req.body.note.trim() : '';
 
-    const newExpense = await prisma.expense.create({
-      data: {
-        title,
-        category: category || 'OPERATIONAL', // OPERATIONAL, BUMBU_TAMBAHAN, GAJI, LAINNYA
-        amount: parseFloat(amount),
-        note
-      }
+    if (!title || title.length > 120) {
+      throw new HttpError(400, 'Judul pengeluaran wajib diisi dan maksimal 120 karakter.');
+    }
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      throw new HttpError(400, 'Nominal pengeluaran harus lebih besar dari nol.');
+    }
+    if (!expenseCategories.has(category)) {
+      throw new HttpError(400, 'Kategori pengeluaran tidak valid.');
+    }
+    if (note.length > 1000) throw new HttpError(400, 'Catatan maksimal 1000 karakter.');
+
+    const expense = await prisma.expense.create({
+      data: { title, amount, category, note: note || null },
     });
 
-    res.status(201).json({
+    return res.status(201).json({
       success: true,
-      message: 'Pengeluaran berhasil dicatat',
-      data: newExpense
+      message: 'Pengeluaran berhasil dicatat.',
+      data: expense,
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    return respondWithError(res, error, 'createExpense');
   }
 };
 
-// 2. AMBIL SEMUA LIST PENGELUARAN
 const getAllExpenses = async (req, res) => {
   try {
-    const expenses = await prisma.expense.findMany({
-      orderBy: { date: 'desc' }
-    });
-
-    res.json({
+    const expenses = await prisma.expense.findMany({ orderBy: { date: 'desc' } });
+    return res.json({
       success: true,
-      message: 'Berhasil mengambil data pengeluaran',
-      data: expenses
+      message: 'Berhasil mengambil data pengeluaran.',
+      data: expenses,
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    return respondWithError(res, error, 'getAllExpenses');
   }
 };
 
-// 3. GET DASHBOARD SUMMARY (Kalkulasi Laba Rugi Otomatis Owner)
 const getFinancialSummary = async (req, res) => {
   try {
-    // Hitung Total Omzet & Total HPP Modal dari Transaksi Berstatus COMPLETED/PAID
-    const transactions = await prisma.transaction.aggregate({
-      _sum: {
-        totalAmount: true,
-        totalCogs: true
-      },
-      where: {
-        paymentStatus: 'PAID'
-      }
-    });
+    const [transactions, expenses] = await Promise.all([
+      prisma.transaction.aggregate({
+        _sum: { totalAmount: true, totalCogs: true },
+        where: { paymentStatus: 'PAID', status: { not: 'CANCELLED' } },
+      }),
+      prisma.expense.aggregate({ _sum: { amount: true } }),
+    ]);
 
-    // Hitung Total Pengeluaran (Expense)
-    const expenses = await prisma.expense.aggregate({
-      _sum: {
-        amount: true
-      }
-    });
+    const totalRevenue = transactions._sum.totalAmount || 0;
+    const totalCogs = transactions._sum.totalCogs || 0;
+    const totalExpense = expenses._sum.amount || 0;
 
-    const totalRevenue = transactions._sum.totalAmount || 0; // Total Omzet
-    const totalCogs = transactions._sum.totalCogs || 0;       // Total Modal/HPP
-    const totalExpense = expenses._sum.amount || 0;           // Total Pengeluaran Operasional
-    
-    // Kalkulasi
-    const grossProfit = totalRevenue - totalCogs;             // Laba Kotor
-    const netProfit = grossProfit - totalExpense;            // Laba Bersih
-
-    res.json({
+    return res.json({
       success: true,
       data: {
         totalRevenue,
         totalCogs,
-        grossProfit,
+        grossProfit: totalRevenue - totalCogs,
         totalExpense,
-        netProfit
-      }
+        netProfit: totalRevenue - totalCogs - totalExpense,
+      },
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    return respondWithError(res, error, 'getFinancialSummary');
+  }
+};
+
+const getFinancialTrend = async (req, res) => {
+  try {
+    const days = parseTrendDays(req.query.days);
+    const dateRange = getWitaDateRange(days);
+    const [revenueRows, expenseRows] = await Promise.all([
+      prisma.$queryRaw`
+        SELECT
+          DATE_FORMAT(DATE_ADD(\`createdAt\`, INTERVAL 8 HOUR), '%Y-%m-%d') AS \`date\`,
+          SUM(\`totalAmount\`) AS \`revenue\`,
+          SUM(\`totalCogs\`) AS \`cogs\`
+        FROM \`Transaction\`
+        WHERE \`createdAt\` >= ${dateRange.startAt}
+          AND \`createdAt\` < ${dateRange.endAt}
+          AND \`paymentStatus\` = 'PAID'
+          AND \`status\` <> 'CANCELLED'
+        GROUP BY \`date\`
+        ORDER BY \`date\` ASC
+      `,
+      prisma.$queryRaw`
+        SELECT
+          DATE_FORMAT(DATE_ADD(\`date\`, INTERVAL 8 HOUR), '%Y-%m-%d') AS \`date\`,
+          \`category\`,
+          SUM(\`amount\`) AS \`amount\`
+        FROM \`Expense\`
+        WHERE \`date\` >= ${dateRange.startAt}
+          AND \`date\` < ${dateRange.endAt}
+        GROUP BY \`date\`, \`category\`
+        ORDER BY \`date\` ASC
+      `,
+    ]);
+    const { daily, expenseByCategory } = buildFinancialTrend(
+      dateRange.dateKeys,
+      revenueRows,
+      expenseRows,
+    );
+
+    return res.json({
+      success: true,
+      data: {
+        days,
+        startDate: dateRange.startDate,
+        endDate: dateRange.endDate,
+        daily,
+        expenseByCategory,
+      },
+    });
+  } catch (error) {
+    return respondWithError(res, error, 'getFinancialTrend');
   }
 };
 
 module.exports = {
   createExpense,
   getAllExpenses,
-  getFinancialSummary
+  getFinancialSummary,
+  getFinancialTrend,
 };
