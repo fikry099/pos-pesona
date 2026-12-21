@@ -91,6 +91,25 @@ const normalizePreOrderCustomerName = (value) => {
   return cleaned || null;
 };
 
+const normalizeIngredientName = (value) => value
+  .normalize('NFKC')
+  .trim()
+  .replace(/\s+/g, ' ')
+  .toLocaleLowerCase('id-ID');
+
+const findIngredientMatches = (name, ingredientList = []) => {
+  if (typeof name !== 'string' || !name.trim()) return [];
+  const normalizedName = normalizeIngredientName(name);
+  const exactMatches = ingredientList.filter(
+    (item) => normalizeIngredientName(item.name) === normalizedName,
+  );
+  return exactMatches.length
+    ? exactMatches
+    : ingredientList.filter(
+      (item) => normalizeIngredientName(item.name).includes(normalizedName),
+    );
+};
+
 const normalizeOwnerMessageIntent = (intent, ingredientList = []) => {
   if (!intent || !['QUERY', 'RECORD_PURCHASE', 'APPROVE_PREORDER'].includes(intent.action)) {
     throw new Error('Gemini mengembalikan action yang tidak valid.');
@@ -107,16 +126,11 @@ const normalizeOwnerMessageIntent = (intent, ingredientList = []) => {
     };
   }
 
-  const providedId = typeof intent.ingredientId === 'string' ? intent.ingredientId.trim() : '';
   const providedName = typeof intent.ingredientName === 'string'
     ? intent.ingredientName.trim()
     : '';
-  const normalizedName = providedName.toLocaleLowerCase('id-ID');
-  const ingredient = ingredientList.find((item) => item.id === providedId)
-    || ingredientList.find(
-      (item) => item.name.toLocaleLowerCase('id-ID') === normalizedName,
-    )
-    || null;
+  const ingredientMatches = findIngredientMatches(providedName, ingredientList);
+  const ingredient = ingredientMatches.length === 1 ? ingredientMatches[0] : null;
   const rawUnit = typeof intent.unit === 'string' ? intent.unit.trim().toUpperCase() : '';
   const unit = unitAliases[rawUnit]
     || (purchaseUnits.has(rawUnit) ? rawUnit : rawUnit ? 'INVALID' : null);
@@ -131,6 +145,9 @@ const normalizeOwnerMessageIntent = (intent, ingredientList = []) => {
     action: 'RECORD_PURCHASE',
     ingredientName: ingredient?.name || (providedName ? providedName.slice(0, 120) : null),
     ingredientId: ingredient?.id || null,
+    ...(ingredientMatches.length > 1 && {
+      ingredientCandidates: ingredientMatches.map(({ id, name }) => ({ id, name })),
+    }),
     quantity,
     unit,
     totalCost: parseRupiahAmount(intent.totalCost),
@@ -148,7 +165,7 @@ const parseOwnerMessageIntent = async (message, ingredientList) => {
       'Untuk APPROVE_PREORDER, ekstrak invoiceNo persis seperti tertulis atau null jika tidak ada; ekstrak customerName dan hilangkan sapaan umum seperti Pak, Bu, Mas, atau Mbak. Jangan mengarang identitas.',
       'Isi null untuk field yang tidak relevan dengan action.',
       'Untuk QUERY, jangan mengubah atau menyimpan data.',
-      'Cocokkan ingredientId hanya dari daftar bahan yang diberikan. Jika tidak cocok, gunakan null.',
+      'Cocokkan ingredientId hanya dari bahan aktif dengan nama yang cocok tepat atau alias/contains yang hanya menunjuk ke satu bahan. Jika ambigu atau tidak cocok, gunakan null.',
       'quantity harus angka positif atau null; unit gunakan salah satu enum yang tersedia atau null.',
       'totalCost harus angka rupiah bulat (contoh "100rb" menjadi 100000, "50k" menjadi 50000), atau null jika tidak jelas.',
       'Jangan mengarang nominal, jumlah, satuan, nama, atau ID.',
@@ -205,6 +222,69 @@ const parseOwnerMessageIntent = async (message, ingredientList) => {
     throw new Error('Gemini menghasilkan intent yang bukan JSON valid.', { cause: error });
   }
   return normalizeOwnerMessageIntent(parsed, ingredientList);
+};
+
+const parseOwnerPurchaseDetails = async (message, ingredientList, pendingPurchase) => {
+  const result = await getClient().models.generateContent({
+    model: MODEL,
+    contents: [
+      'Ekstrak detail pembelian bahan baku yang baru disebut owner pada pesan lanjutan untuk melengkapi draft.',
+      'Pesan dapat singkat seperti "3 kg", "150rb", atau nama bahan. Ambil hanya informasi yang benar-benar tertulis di pesan ini; jangan menyalin nilai dari draft dan gunakan null untuk field yang tidak disebut.',
+      'Untuk ingredientName, gunakan nama bahan dari daftar. ingredientId hanya boleh diisi jika nama cocok tepat atau hanya ada satu bahan aktif yang mengandung nama alias tersebut; jika ambigu atau tidak cocok, gunakan null.',
+      'quantity harus angka positif atau null; unit harus salah satu enum yang tersedia atau null; totalCost harus angka rupiah bulat (contoh "150rb" menjadi 150000) atau null.',
+      `Draft saat ini: ${JSON.stringify({
+        ingredientName: pendingPurchase.ingredientName,
+        quantity: pendingPurchase.quantity,
+        unit: pendingPurchase.unit,
+        totalCost: pendingPurchase.totalCost,
+      })}`,
+      `Daftar bahan aktif: ${JSON.stringify(ingredientList.map(({ id, name, baseUnit }) => ({
+        id,
+        name,
+        baseUnit,
+      })))}`,
+      `Pesan lanjutan owner: ${message}`,
+    ].join('\n'),
+    config: {
+      temperature: 0,
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          ingredientName: { type: Type.STRING, nullable: true },
+          ingredientId: { type: Type.STRING, nullable: true },
+          quantity: { type: Type.NUMBER, nullable: true },
+          unit: {
+            type: Type.STRING,
+            enum: [...purchaseUnits],
+            nullable: true,
+          },
+          totalCost: { type: Type.NUMBER, nullable: true },
+          note: { type: Type.STRING, nullable: true },
+        },
+        required: [
+          'ingredientName',
+          'ingredientId',
+          'quantity',
+          'unit',
+          'totalCost',
+          'note',
+        ],
+      },
+    },
+  });
+
+  if (typeof result.text !== 'string' || !result.text.trim()) {
+    throw new Error('Gemini tidak menghasilkan detail pembelian lanjutan.');
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(result.text);
+  } catch (error) {
+    throw new Error('Gemini menghasilkan detail pembelian yang bukan JSON valid.', { cause: error });
+  }
+  return normalizeOwnerMessageIntent({ ...parsed, action: 'RECORD_PURCHASE' }, ingredientList);
 };
 
 const limitWords = (text, maximum) => {
@@ -271,8 +351,10 @@ module.exports = {
   answerOwnerQuestion,
   answerCustomerQuestion,
   parseOwnerMessageIntent,
+  parseOwnerPurchaseDetails,
   normalizeOwnerMessageIntent,
   normalizePreOrderCustomerName,
+  findIngredientMatches,
   parseRupiahAmount,
   limitWords,
   buildPublicMenu,
