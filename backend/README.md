@@ -37,13 +37,15 @@ Stok bahan disimpan terpisah dari `Product.stock`, yang tetap mewakili porsi men
 
 Pemakaian resep hanya berlaku setelah resep diaktifkan. Bahan POS dikurangi saat checkout; bahan pre-order landing page dikurangi saat pesanan mulai diproses atau langsung diselesaikan. Jika stok bahan tidak cukup, perubahan status/transaksi dibatalkan agar stok tidak negatif. Pemakaian tidak dikembalikan ketika pesanan yang telah diproses dibatalkan; stok menu pre-order tetap mengikuti alur reservasi dan pengembalian yang sudah ada.
 
-Biaya resep adalah estimasi berdasarkan rata-rata tertimbang biaya pembelian per satuan dasar. Fitur ini tidak mengubah `Product.cogs` maupun laporan keuangan yang memakai HPP menu saat ini. Pencatatan pembelian bahan juga belum otomatis membuat pengeluaran kas di pembukuan, jadi hindari menganggapnya sebagai integrasi akuntansi.
+Biaya resep adalah estimasi berdasarkan rata-rata tertimbang biaya pembelian per satuan dasar. Fitur ini tidak mengubah `Product.cogs` maupun laporan keuangan yang memakai HPP menu saat ini. Pembelian dari halaman Bahan & Resep belum otomatis membuat pengeluaran kas di pembukuan.
 
 ## WhatsApp bot dan laporan Gemini
 
 Konfigurasikan `FONNTE_TOKEN`, `FONNTE_WEBHOOK_SECRET`, `OWNER_WHATSAPP`, dan `GEMINI_API_KEY` pada `.env`. Fonnte mengirim webhook ke `POST /api/whatsapp/webhook` dengan `sender` dan `message`; sertakan secret sebagai header `x-fonnte-secret` atau query `secret` pada URL webhook. Endpoint menolak request jika secret belum dikonfigurasi atau tidak cocok, agar payload `sender` tidak dapat dipalsukan untuk mengakses data owner. Nomor owner mendapat jawaban berbasis transaksi selesai hari ini (WITA) dan inventori; pengirim lain hanya mendapat informasi katalog menu, harga, dan ketersediaan.
 
 `POST /api/notifications/daily-brief` mengirim laporan harian ke `OWNER_WHATSAPP` dan memerlukan bearer token pengguna dengan role `OWNER`. Omzet hanya menjumlahkan transaksi berstatus `COMPLETED` dan pembayaran yang tidak `CANCELLED`. Stok menipis dihitung dari bahan baku aktif yang berada di bawah `minimumStock`.
+
+Pesan owner yang jelas mencatat belanja bahan akan membuat catatan `Expense` dan `IngredientPurchase` dalam satu transaksi. Stok `Ingredient`, biaya rata-rata, dan mutasi `PURCHASE` hanya diperbarui jika bahan aktif, jumlah, dan satuan cocok; jumlah kg/liter dikonversi ke satuan dasar. Jika nominal tidak jelas, bot meminta klarifikasi tanpa menyimpan apa pun. Jika nominal jelas tetapi bahan/jumlah tidak dapat dicocokkan, pengeluaran tetap dicatat dan balasan menyebutkan bahwa stok tidak berubah. Pembelian dari chat owner ini masuk ke laporan pengeluaran.
 
 ### Fixture data bahan untuk demo lokal
 

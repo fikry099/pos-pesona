@@ -10,8 +10,12 @@ const {
   buildPublicMenu,
   limitWords,
   answerCustomerQuestion,
+  normalizeOwnerMessageIntent,
+  parseRupiahAmount,
 } = require('../src/services/llmService');
 const { verifyFonnteWebhook } = require('../src/middleware/fonnteWebhookAuth');
+const { recordOwnerPurchase } = require('../src/services/ownerPurchaseService');
+const { createWebhookHandler } = require('../src/controllers/whatsappController');
 
 test('normalizes local Indonesian WhatsApp numbers before sending', () => {
   assert.equal(normalizeWhatsAppNumber('0812 3456-7890'), '6281234567890');
@@ -118,6 +122,227 @@ test('customer menu context excludes financial and inventory internals', () => {
 test('customer finance questions are refused without calling Gemini', async () => {
   const answer = await answerCustomerQuestion('Berapa omzet hari ini?', []);
   assert.equal(answer, 'Maaf, saya hanya bisa membantu informasi menu, harga, dan ketersediaan.');
+});
+
+test('normalizes purchase intent amounts such as 100rb and 50k', () => {
+  const ingredients = [{ id: 'cabai-id', name: 'Cabai', baseUnit: 'GRAM' }];
+
+  assert.equal(parseRupiahAmount('100rb'), 100000);
+  assert.equal(parseRupiahAmount('50k'), 50000);
+  assert.equal(parseRupiahAmount('Rp 1.250.000'), 1250000);
+  assert.equal(parseRupiahAmount('tidak jelas'), null);
+  assert.deepEqual(normalizeOwnerMessageIntent({
+    action: 'RECORD_PURCHASE',
+    ingredientName: 'cabai',
+    ingredientId: 'untrusted-id',
+    quantity: 1,
+    unit: 'kg',
+    totalCost: '50k',
+    note: '',
+  }, ingredients), {
+    action: 'RECORD_PURCHASE',
+    ingredientName: 'Cabai',
+    ingredientId: 'cabai-id',
+    quantity: 1,
+    unit: 'KILOGRAM',
+    totalCost: 50000,
+    note: null,
+  });
+});
+
+test('records purchase expense and converted ingredient stock atomically', async () => {
+  const calls = {};
+  const ingredient = {
+    id: 'cabai-id',
+    name: 'Cabai',
+    baseUnit: 'GRAM',
+    stock: 100,
+    averageUnitCost: null,
+    isArchived: false,
+  };
+  const tx = {
+    ingredient: {
+      findUnique: async ({ select }) => {
+        if (select) return {
+          name: ingredient.name,
+          baseUnit: ingredient.baseUnit,
+          stock: ingredient.stock,
+        };
+        return ingredient;
+      },
+      updateMany: async ({ data }) => {
+        calls.ingredientUpdate = data;
+        ingredient.stock = Number(data.stock);
+        ingredient.averageUnitCost = Number(data.averageUnitCost);
+        return { count: 1 };
+      },
+    },
+    expense: {
+      create: async ({ data }) => {
+        calls.expense = data;
+        return { id: 'expense-id' };
+      },
+    },
+    ingredientPurchase: {
+      create: async ({ data }) => {
+        calls.purchase = data;
+        return { id: 'purchase-id', purchaseNo: data.purchaseNo };
+      },
+    },
+    ingredientMovement: {
+      create: async ({ data }) => {
+        calls.movement = data;
+        return { id: 'movement-id' };
+      },
+    },
+  };
+  const prisma = { $transaction: async (callback) => callback(tx) };
+
+  const result = await recordOwnerPurchase(prisma, {
+    action: 'RECORD_PURCHASE',
+    ingredientId: 'cabai-id',
+    ingredientName: 'Cabai',
+    quantity: 1,
+    unit: 'KILOGRAM',
+    totalCost: 50000,
+    note: null,
+  }, 'Beli cabai 1 kg harga 50rb');
+
+  assert.equal(calls.expense.amount, 50000);
+  assert.equal(Number(calls.purchase.items.create[0].baseQuantity), 1000);
+  assert.equal(calls.movement.type, 'PURCHASE');
+  assert.equal(Number(calls.movement.quantity), 1000);
+  assert.equal(result.stock.currentStock, 1100);
+  assert.equal(result.stock.baseUnit, 'GRAM');
+});
+
+test('records clear purchase cost without changing stock when quantity is missing', async () => {
+  const calls = {};
+  const tx = {
+    ingredient: {
+      findUnique: async () => ({
+        id: 'ayam-id',
+        name: 'Ayam',
+        baseUnit: 'GRAM',
+        stock: 1000,
+        averageUnitCost: 20,
+        isArchived: false,
+      }),
+    },
+    expense: {
+      create: async ({ data }) => {
+        calls.expense = data;
+        return { id: 'expense-id' };
+      },
+    },
+    ingredientPurchase: {
+      create: async ({ data }) => {
+        calls.purchase = data;
+        return { id: 'purchase-id', purchaseNo: data.purchaseNo };
+      },
+    },
+  };
+  const prisma = { $transaction: async (callback) => callback(tx) };
+
+  const result = await recordOwnerPurchase(prisma, {
+    action: 'RECORD_PURCHASE',
+    ingredientId: 'ayam-id',
+    ingredientName: 'Ayam',
+    quantity: null,
+    unit: null,
+    totalCost: 100000,
+    note: null,
+  }, 'Saya belanja ayam totalnya 100rb');
+
+  assert.equal(calls.expense.amount, 100000);
+  assert.equal(calls.purchase.totalCost.toString(), '100000');
+  assert.equal(Object.prototype.hasOwnProperty.call(calls.purchase, 'items'), false);
+  assert.equal(result.stock, null);
+  assert.match(result.stockIssue, /Jumlah pembelian tidak disebutkan/);
+});
+
+test('customer webhook cannot invoke owner parsing or purchase writes', async () => {
+  const previousOwner = process.env.OWNER_WHATSAPP;
+  process.env.OWNER_WHATSAPP = '6281111111111';
+  let purchaseRecorderCalled = false;
+  let ownerParserCalled = false;
+  let messageSent;
+  const handler = createWebhookHandler({
+    database: {
+      product: { findMany: async () => [{ name: 'Ayam', price: 10000, stock: 2 }] },
+      ingredient: { findMany: async () => { throw new Error('customer accessed ingredients'); } },
+    },
+    customerQuestionAnswerer: async () => 'Menu Ayam tersedia.',
+    ownerIntentParser: async () => { ownerParserCalled = true; return { action: 'RECORD_PURCHASE' }; },
+    purchaseRecorder: async () => { purchaseRecorderCalled = true; },
+    sendMessage: async (target, message) => { messageSent = { target, message }; },
+  });
+  const response = {
+    statusCode: 200,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    },
+  };
+
+  await handler({
+    body: { sender: '6282222222222', message: 'Saya beli stok ayam 10 kg 500rb' },
+  }, response);
+
+  if (previousOwner === undefined) delete process.env.OWNER_WHATSAPP;
+  else process.env.OWNER_WHATSAPP = previousOwner;
+
+  assert.equal(ownerParserCalled, false);
+  assert.equal(purchaseRecorderCalled, false);
+  assert.deepEqual(messageSent, { target: '6282222222222', message: 'Menu Ayam tersedia.' });
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.body, { success: true });
+});
+
+test('owner purchase without a clear total asks for clarification without saving', async () => {
+  const previousOwner = process.env.OWNER_WHATSAPP;
+  process.env.OWNER_WHATSAPP = '6281111111111';
+  let purchaseRecorderCalled = false;
+  let messageSent;
+  const handler = createWebhookHandler({
+    database: { ingredient: { findMany: async () => [] } },
+    ownerIntentParser: async () => ({
+      action: 'RECORD_PURCHASE',
+      totalCost: null,
+    }),
+    purchaseRecorder: async () => { purchaseRecorderCalled = true; },
+    sendMessage: async (target, message) => { messageSent = { target, message }; },
+  });
+  const response = {
+    statusCode: 200,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    },
+  };
+
+  try {
+    await handler({
+      body: { sender: '6281111111111', message: 'Saya belanja ayam' },
+    }, response);
+  } finally {
+    if (previousOwner === undefined) delete process.env.OWNER_WHATSAPP;
+    else process.env.OWNER_WHATSAPP = previousOwner;
+  }
+
+  assert.equal(purchaseRecorderCalled, false);
+  assert.match(messageSent.message, /Belum ada data yang disimpan/);
+  assert.equal(response.statusCode, 200);
 });
 
 test('Fonnte webhook requires a matching shared secret', () => {

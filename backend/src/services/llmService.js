@@ -1,6 +1,7 @@
-const { GoogleGenAI } = require('@google/genai');
+const { GoogleGenAI, Type } = require('@google/genai');
 
-const MODEL = 'gemini-2.5-flash';
+const MODEL = 'gemini-3.5-flash-lite';
+const MAX_TOTAL_COST = 999_999_999_999;
 let client;
 
 const getClient = () => {
@@ -25,6 +26,158 @@ const generateText = async (prompt) => {
   }
 
   return text.trim();
+};
+
+const parseRupiahAmount = (value) => {
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value >= 0 && value <= MAX_TOTAL_COST ? value : null;
+  }
+  if (typeof value !== 'string') return null;
+
+  const match = value.trim().replace(/^rp\s*/i, '')
+    .match(/^(\d+(?:[.,]\d+)*)\s*(rb|ribu|k|jt|juta)?$/i);
+  if (!match) return null;
+
+  const [, rawAmount, suffix] = match;
+  const isGroupedNumber = /^\d{1,3}(?:[.,]\d{3})+$/.test(rawAmount);
+  const normalizedAmount = isGroupedNumber
+    ? rawAmount.replace(/[.,]/g, '')
+    : rawAmount.replace(/\./g, '').replace(',', '.');
+  const amount = Number(normalizedAmount);
+  const multiplier = !suffix
+    ? 1
+    : ['rb', 'ribu', 'k'].includes(suffix.toLowerCase())
+      ? 1000
+      : 1000000;
+  const totalCost = Math.round(amount * multiplier);
+
+  return Number.isSafeInteger(totalCost)
+    && totalCost >= 0
+    && totalCost <= MAX_TOTAL_COST
+    ? totalCost
+    : null;
+};
+
+const purchaseUnits = new Set(['GRAM', 'KILOGRAM', 'MILLILITER', 'LITER', 'PIECE']);
+const unitAliases = {
+  G: 'GRAM',
+  GR: 'GRAM',
+  GRAM: 'GRAM',
+  GRAMS: 'GRAM',
+  KG: 'KILOGRAM',
+  KILO: 'KILOGRAM',
+  KILOGRAM: 'KILOGRAM',
+  KILOGRAMS: 'KILOGRAM',
+  ML: 'MILLILITER',
+  MILLILITER: 'MILLILITER',
+  MILLILITERS: 'MILLILITER',
+  L: 'LITER',
+  LT: 'LITER',
+  LITER: 'LITER',
+  LITERS: 'LITER',
+  PCS: 'PIECE',
+  PC: 'PIECE',
+  BIJI: 'PIECE',
+  PIECE: 'PIECE',
+};
+
+const normalizeOwnerMessageIntent = (intent, ingredientList = []) => {
+  if (!intent || !['QUERY', 'RECORD_PURCHASE'].includes(intent.action)) {
+    throw new Error('Gemini mengembalikan action yang tidak valid.');
+  }
+  if (intent.action === 'QUERY') return { action: 'QUERY' };
+
+  const providedId = typeof intent.ingredientId === 'string' ? intent.ingredientId.trim() : '';
+  const providedName = typeof intent.ingredientName === 'string'
+    ? intent.ingredientName.trim()
+    : '';
+  const normalizedName = providedName.toLocaleLowerCase('id-ID');
+  const ingredient = ingredientList.find((item) => item.id === providedId)
+    || ingredientList.find(
+      (item) => item.name.toLocaleLowerCase('id-ID') === normalizedName,
+    )
+    || null;
+  const rawUnit = typeof intent.unit === 'string' ? intent.unit.trim().toUpperCase() : '';
+  const unit = unitAliases[rawUnit]
+    || (purchaseUnits.has(rawUnit) ? rawUnit : rawUnit ? 'INVALID' : null);
+  const quantity = typeof intent.quantity === 'number'
+    && Number.isFinite(intent.quantity)
+    && intent.quantity > 0
+    ? intent.quantity
+    : null;
+  const note = typeof intent.note === 'string' ? intent.note.trim().slice(0, 191) : '';
+
+  return {
+    action: 'RECORD_PURCHASE',
+    ingredientName: ingredient?.name || (providedName ? providedName.slice(0, 120) : null),
+    ingredientId: ingredient?.id || null,
+    quantity,
+    unit,
+    totalCost: parseRupiahAmount(intent.totalCost),
+    note: note || null,
+  };
+};
+
+const parseOwnerMessageIntent = async (message, ingredientList) => {
+  const result = await getClient().models.generateContent({
+    model: MODEL,
+    contents: [
+      'Klasifikasikan pesan owner POS Pesona sebagai QUERY atau RECORD_PURCHASE.',
+      'RECORD_PURCHASE hanya untuk pesan yang jelas mencatat pembelian/pengeluaran bahan baku.',
+      'Untuk QUERY, jangan mengubah atau menyimpan data.',
+      'Cocokkan ingredientId hanya dari daftar bahan yang diberikan. Jika tidak cocok, gunakan null.',
+      'quantity harus angka positif atau null; unit gunakan salah satu enum yang tersedia atau null.',
+      'totalCost harus angka rupiah bulat (contoh "100rb" menjadi 100000, "50k" menjadi 50000), atau null jika tidak jelas.',
+      'Jangan mengarang nominal, jumlah, satuan, nama, atau ID.',
+      `Daftar bahan aktif: ${JSON.stringify(ingredientList.map(({ id, name, baseUnit }) => ({
+        id,
+        name,
+        baseUnit,
+      })))}`,
+      `Pesan owner: ${message}`,
+    ].join('\n'),
+    config: {
+      temperature: 0,
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          action: { type: Type.STRING, enum: ['QUERY', 'RECORD_PURCHASE'] },
+          ingredientName: { type: Type.STRING, nullable: true },
+          ingredientId: { type: Type.STRING, nullable: true },
+          quantity: { type: Type.NUMBER, nullable: true },
+          unit: {
+            type: Type.STRING,
+            enum: [...purchaseUnits],
+            nullable: true,
+          },
+          totalCost: { type: Type.NUMBER, nullable: true },
+          note: { type: Type.STRING, nullable: true },
+        },
+        required: [
+          'action',
+          'ingredientName',
+          'ingredientId',
+          'quantity',
+          'unit',
+          'totalCost',
+          'note',
+        ],
+      },
+    },
+  });
+
+  if (typeof result.text !== 'string' || !result.text.trim()) {
+    throw new Error('Gemini tidak menghasilkan intent owner.');
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(result.text);
+  } catch (error) {
+    throw new Error('Gemini menghasilkan intent yang bukan JSON valid.', { cause: error });
+  }
+  return normalizeOwnerMessageIntent(parsed, ingredientList);
 };
 
 const limitWords = (text, maximum) => {
@@ -81,6 +234,9 @@ module.exports = {
   generateDailyClosingBrief,
   answerOwnerQuestion,
   answerCustomerQuestion,
+  parseOwnerMessageIntent,
+  normalizeOwnerMessageIntent,
+  parseRupiahAmount,
   limitWords,
   buildPublicMenu,
 };
