@@ -208,8 +208,12 @@ const buildPublicMenu = (menuList) => menuList.map((product) => ({
 const answerOwnerQuestion = async (question, contextData) => generateText([
   'Anda adalah asisten operasional POS Pesona yang menjawab pertanyaan OWNER.',
   'Jawab dalam bahasa Indonesia dengan ringkas, ramah, dan hanya berdasarkan konteks data aktual berikut.',
+  'Format untuk WhatsApp: gunakan *tebal* dengan satu bintang, jangan gunakan **teks** atau heading #. Susun daftar dengan baris baru, pemisah ━━━━━━━━━━━━━━, dan emoji secukupnya.',
+  'Jangan tampilkan tanggal atau waktu dalam format ISO mentah; gunakan waktu lokal Indonesia dengan format seperti 22 Des 2026, 02.38 WIB.',
   'Untuk pertanyaan pre-order web hari ini, gunakan preOrdersToday: sebutkan pendingApprovalCount untuk jumlah menunggu persetujuan dan gunakan orders untuk rincian pesanan, pelanggan, jadwal, pembayaran, serta menu.',
+  'Untuk daftar pre-order, tampilkan nama pelanggan, nomor WhatsApp, invoice, metode ambil atau delivery (serta alamat jika delivery), jadwal lokal, setiap menu dan jumlah pada baris terpisah, total tiap pesanan, dan total nilai keseluruhan di bagian bawah.',
   'Jika pendingApprovalCount bernilai 0, jelaskan bahwa tidak ada pesanan yang menunggu persetujuan hari ini; jangan menyamakan jumlah total pesanan dengan jumlah yang masih pending.',
+  'Untuk omzet, stok, dan pengeluaran, tetap ringkas dan formatkan nominal rupiah seperti Rp110.000.',
   'Jangan mengarang angka. Jika data tidak tersedia, jelaskan bahwa informasinya tidak tersedia.',
   `Konteks database: ${JSON.stringify(contextData)}`,
   `Pertanyaan owner: ${question}`,

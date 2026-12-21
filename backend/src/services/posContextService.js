@@ -1,5 +1,27 @@
 const WITA_OFFSET_MS = 8 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const indonesiaDateTimeFormatter = new Intl.DateTimeFormat('id-ID', {
+  timeZone: 'Asia/Jakarta',
+  day: '2-digit',
+  month: 'short',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+const formatIndonesiaDateTime = (value) => {
+  if (value == null) return null;
+
+  const date = value instanceof Date ? value : new Date(value);
+  const parts = Object.fromEntries(
+    indonesiaDateTimeFormatter.formatToParts(date).map(({ type, value: part }) => [
+      type,
+      part,
+    ]),
+  );
+  return `${parts.day} ${parts.month} ${parts.year}, ${parts.hour}.${parts.minute} WIB`;
+};
 
 const getWitaDayBounds = (now = new Date()) => {
   const witaNow = new Date(now.getTime() + WITA_OFFSET_MS);
@@ -73,7 +95,8 @@ const buildPreOrderSummary = (preOrders) => {
       customerPhone: order.customerPhone,
       shippingType: order.shippingType,
       shippingAddress: order.shippingAddress,
-      pickupTime: order.pickupTime,
+      pickupTime: formatIndonesiaDateTime(order.pickupTime),
+      createdAt: formatIndonesiaDateTime(order.createdAt),
       totalAmount: order.totalAmount,
       status: order.status,
       paymentStatus: order.paymentStatus,
@@ -174,6 +197,7 @@ const getOwnerQuestionContext = async (prisma, now = new Date()) => {
 
 module.exports = {
   getWitaDayBounds,
+  formatIndonesiaDateTime,
   buildDailyBusinessContext,
   buildPreOrderSummary,
   getDailyBusinessContext,

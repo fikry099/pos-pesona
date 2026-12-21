@@ -4,6 +4,7 @@ const { normalizeWhatsAppNumber } = require('../src/services/whatsappService');
 const {
   buildDailyBusinessContext,
   buildPreOrderSummary,
+  formatIndonesiaDateTime,
   getDailyBusinessContext,
   getOwnerQuestionContext,
   getWitaDayBounds,
@@ -32,6 +33,14 @@ test('uses WITA midnight boundaries independent of the server timezone', () => {
   assert.equal(beforeMidnight.start.toISOString(), '2026-12-20T16:00:00.000Z');
   assert.equal(beforeMidnight.end.toISOString(), '2026-12-21T16:00:00.000Z');
   assert.equal(atMidnight.start.toISOString(), '2026-12-21T16:00:00.000Z');
+});
+
+test('formats context date-times as readable Indonesia WIB timestamps', () => {
+  assert.equal(
+    formatIndonesiaDateTime(new Date('2026-12-21T19:38:29.902Z')),
+    '22 Des 2026, 02.38 WIB',
+  );
+  assert.equal(formatIndonesiaDateTime(null), null);
 });
 
 test('aggregates completed sales and suggests ingredient restock below its minimum', () => {
@@ -156,6 +165,8 @@ test('owner question context queries today web pre-orders and includes their det
   assert.equal(context.preOrdersToday.pendingApprovalCount, 1);
   assert.equal(context.preOrdersToday.orders[0].invoiceNo, preOrder.invoiceNo);
   assert.equal(context.preOrdersToday.orders[0].details[0].menu, 'Ayam Geprek');
+  assert.equal(context.preOrdersToday.orders[0].pickupTime, '21 Des 2026, 19.00 WIB');
+  assert.equal(context.preOrdersToday.orders[0].createdAt, '21 Des 2026, 17.00 WIB');
 });
 
 test('summarizes today web pre-orders and prioritizes those awaiting approval', () => {
@@ -203,6 +214,8 @@ test('summarizes today web pre-orders and prioritizes those awaiting approval', 
   assert.equal(summary.totalCount, 2);
   assert.equal(summary.pendingApprovalCount, 1);
   assert.equal(summary.orders[0].invoiceNo, 'INV-20261221-PEND0001');
+  assert.equal(summary.orders[0].pickupTime, '21 Des 2026, 19.00 WIB');
+  assert.equal(summary.orders[0].createdAt, '21 Des 2026, 17.00 WIB');
   assert.deepEqual(summary.orders[0].details, [{
     menu: 'Ayam Geprek',
     qty: 1,
