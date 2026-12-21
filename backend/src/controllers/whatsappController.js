@@ -5,7 +5,7 @@ const {
   answerCustomerQuestion,
   parseOwnerMessageIntent,
 } = require('../services/llmService');
-const { getDailyBusinessContext } = require('../services/posContextService');
+const { getOwnerQuestionContext } = require('../services/posContextService');
 const { recordOwnerPurchase } = require('../services/ownerPurchaseService');
 const { respondWithError } = require('../utils/httpError');
 
@@ -40,7 +40,7 @@ const createWebhookHandler = ({
   ownerQuestionAnswerer = answerOwnerQuestion,
   customerQuestionAnswerer = answerCustomerQuestion,
   ownerIntentParser = parseOwnerMessageIntent,
-  dailyContextLoader = getDailyBusinessContext,
+  ownerContextLoader = getOwnerQuestionContext,
   purchaseRecorder = recordOwnerPurchase,
 } = {}) => async (req, res) => {
   try {
@@ -77,7 +77,7 @@ const createWebhookHandler = ({
           reply = formatPurchaseConfirmation(purchase);
         }
       } else {
-        const contextData = await dailyContextLoader(database);
+        const contextData = await ownerContextLoader(database);
         reply = await ownerQuestionAnswerer(ownerMessage, contextData);
       }
     } else {

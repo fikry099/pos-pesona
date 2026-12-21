@@ -3,7 +3,9 @@ const assert = require('node:assert/strict');
 const { normalizeWhatsAppNumber } = require('../src/services/whatsappService');
 const {
   buildDailyBusinessContext,
+  buildPreOrderSummary,
   getDailyBusinessContext,
+  getOwnerQuestionContext,
   getWitaDayBounds,
 } = require('../src/services/posContextService');
 const {
@@ -87,7 +89,10 @@ test('queries only completed, non-cancelled transactions in the WITA business da
     },
   };
 
-  await getDailyBusinessContext(prisma, new Date('2026-12-21T16:00:00.000Z'));
+  const context = await getDailyBusinessContext(
+    prisma,
+    new Date('2026-12-21T16:00:00.000Z'),
+  );
 
   assert.deepEqual(calls.transactions.where, {
     createdAt: {
@@ -99,6 +104,113 @@ test('queries only completed, non-cancelled transactions in the WITA business da
   });
   assert.deepEqual(calls.products.where, { deletedAt: null });
   assert.deepEqual(calls.ingredients.where, { isArchived: false });
+  assert.equal(Object.hasOwn(context, 'preOrdersToday'), false);
+});
+
+test('owner question context queries today web pre-orders and includes their details', async () => {
+  const calls = [];
+  const preOrder = {
+    invoiceNo: 'INV-20261221-PEND0001',
+    customerName: 'Budi',
+    customerPhone: '6281111111111',
+    shippingType: 'DELIVERY',
+    shippingAddress: 'Jl. Mawar 1',
+    pickupTime: new Date('2026-12-21T12:00:00.000Z'),
+    totalAmount: 20000,
+    status: 'PENDING',
+    paymentStatus: 'PENDING',
+    createdAt: new Date('2026-12-21T10:00:00.000Z'),
+    details: [{
+      qty: 1,
+      variantPiece: null,
+      price: 20000,
+      subtotal: 20000,
+      product: { name: 'Ayam Geprek' },
+    }],
+  };
+  const prisma = {
+    transaction: {
+      findMany: async (args) => {
+        calls.push(args);
+        return args.where.orderSource ? [preOrder] : [];
+      },
+    },
+    product: { findMany: async () => [] },
+    ingredient: { findMany: async () => [] },
+  };
+
+  const context = await getOwnerQuestionContext(
+    prisma,
+    new Date('2026-12-21T16:00:00.000Z'),
+  );
+
+  assert.deepEqual(calls[1].where, {
+    orderSource: 'LANDING_PAGE',
+    createdAt: {
+      gte: new Date('2026-12-21T16:00:00.000Z'),
+      lt: new Date('2026-12-22T16:00:00.000Z'),
+    },
+  });
+  assert.equal(calls[1].select.customerPhone, true);
+  assert.equal(calls[1].select.details.select.product.select.name, true);
+  assert.equal(context.preOrdersToday.pendingApprovalCount, 1);
+  assert.equal(context.preOrdersToday.orders[0].invoiceNo, preOrder.invoiceNo);
+  assert.equal(context.preOrdersToday.orders[0].details[0].menu, 'Ayam Geprek');
+});
+
+test('summarizes today web pre-orders and prioritizes those awaiting approval', () => {
+  const summary = buildPreOrderSummary([
+    {
+      invoiceNo: 'INV-20261221-PAID0001',
+      customerName: 'Siti',
+      customerPhone: '6281234567890',
+      shippingType: 'PICKUP',
+      shippingAddress: 'Diambil di Toko',
+      pickupTime: new Date('2026-12-21T11:00:00.000Z'),
+      totalAmount: 30000,
+      status: 'APPROVED',
+      paymentStatus: 'PAID',
+      createdAt: new Date('2026-12-21T09:00:00.000Z'),
+      details: [{
+        qty: 2,
+        variantPiece: 'Dada',
+        price: 15000,
+        subtotal: 30000,
+        product: { name: 'Nasi Ayam' },
+      }],
+    },
+    {
+      invoiceNo: 'INV-20261221-PEND0001',
+      customerName: 'Budi',
+      customerPhone: '6281111111111',
+      shippingType: 'DELIVERY',
+      shippingAddress: 'Jl. Mawar 1',
+      pickupTime: new Date('2026-12-21T12:00:00.000Z'),
+      totalAmount: 20000,
+      status: 'PENDING',
+      paymentStatus: 'PENDING',
+      createdAt: new Date('2026-12-21T10:00:00.000Z'),
+      details: [{
+        qty: 1,
+        variantPiece: null,
+        price: 20000,
+        subtotal: 20000,
+        product: { name: 'Ayam Geprek' },
+      }],
+    },
+  ]);
+
+  assert.equal(summary.totalCount, 2);
+  assert.equal(summary.pendingApprovalCount, 1);
+  assert.equal(summary.orders[0].invoiceNo, 'INV-20261221-PEND0001');
+  assert.deepEqual(summary.orders[0].details, [{
+    menu: 'Ayam Geprek',
+    qty: 1,
+    variantPiece: null,
+    price: 20000,
+    subtotal: 20000,
+  }]);
+  assert.equal(summary.orders[1].paymentStatus, 'PAID');
 });
 
 test('customer menu context excludes financial and inventory internals', () => {
@@ -266,15 +378,18 @@ test('customer webhook cannot invoke owner parsing or purchase writes', async ()
   process.env.OWNER_WHATSAPP = '6281111111111';
   let purchaseRecorderCalled = false;
   let ownerParserCalled = false;
+  let dailyContextLoaderCalled = false;
   let messageSent;
   const handler = createWebhookHandler({
     database: {
       product: { findMany: async () => [{ name: 'Ayam', price: 10000, stock: 2 }] },
       ingredient: { findMany: async () => { throw new Error('customer accessed ingredients'); } },
+      transaction: { findMany: async () => { throw new Error('customer accessed transactions'); } },
     },
     customerQuestionAnswerer: async () => 'Menu Ayam tersedia.',
     ownerIntentParser: async () => { ownerParserCalled = true; return { action: 'RECORD_PURCHASE' }; },
     purchaseRecorder: async () => { purchaseRecorderCalled = true; },
+    ownerContextLoader: async () => { dailyContextLoaderCalled = true; },
     sendMessage: async (target, message) => { messageSent = { target, message }; },
   });
   const response = {
@@ -299,7 +414,56 @@ test('customer webhook cannot invoke owner parsing or purchase writes', async ()
 
   assert.equal(ownerParserCalled, false);
   assert.equal(purchaseRecorderCalled, false);
+  assert.equal(dailyContextLoaderCalled, false);
   assert.deepEqual(messageSent, { target: '6282222222222', message: 'Menu Ayam tersedia.' });
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.body, { success: true });
+});
+
+test('owner query receives daily pre-order context while customer flow remains separate', async () => {
+  const previousOwner = process.env.OWNER_WHATSAPP;
+  process.env.OWNER_WHATSAPP = '6281111111111';
+  const contextData = {
+    preOrdersToday: {
+      totalCount: 1,
+      pendingApprovalCount: 1,
+      orders: [{ invoiceNo: 'INV-1', status: 'PENDING' }],
+    },
+  };
+  let answerContext;
+  const handler = createWebhookHandler({
+    database: { ingredient: { findMany: async () => [] } },
+    ownerIntentParser: async () => ({ action: 'QUERY' }),
+    ownerContextLoader: async () => contextData,
+    ownerQuestionAnswerer: async (_question, context) => {
+      answerContext = context;
+      return 'Ada satu pesanan menunggu persetujuan.';
+    },
+    sendMessage: async () => {},
+  });
+  const response = {
+    statusCode: 200,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    },
+  };
+
+  try {
+    await handler({
+      body: { sender: '6281111111111', message: 'Pesanan preorder hari ini apakah ada?' },
+    }, response);
+  } finally {
+    if (previousOwner === undefined) delete process.env.OWNER_WHATSAPP;
+    else process.env.OWNER_WHATSAPP = previousOwner;
+  }
+
+  assert.equal(answerContext, contextData);
   assert.equal(response.statusCode, 200);
   assert.deepEqual(response.body, { success: true });
 });

@@ -208,6 +208,8 @@ const buildPublicMenu = (menuList) => menuList.map((product) => ({
 const answerOwnerQuestion = async (question, contextData) => generateText([
   'Anda adalah asisten operasional POS Pesona yang menjawab pertanyaan OWNER.',
   'Jawab dalam bahasa Indonesia dengan ringkas, ramah, dan hanya berdasarkan konteks data aktual berikut.',
+  'Untuk pertanyaan pre-order web hari ini, gunakan preOrdersToday: sebutkan pendingApprovalCount untuk jumlah menunggu persetujuan dan gunakan orders untuk rincian pesanan, pelanggan, jadwal, pembayaran, serta menu.',
+  'Jika pendingApprovalCount bernilai 0, jelaskan bahwa tidak ada pesanan yang menunggu persetujuan hari ini; jangan menyamakan jumlah total pesanan dengan jumlah yang masih pending.',
   'Jangan mengarang angka. Jika data tidak tersedia, jelaskan bahwa informasinya tidak tersedia.',
   `Konteks database: ${JSON.stringify(contextData)}`,
   `Pertanyaan owner: ${question}`,

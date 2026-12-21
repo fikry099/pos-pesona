@@ -60,6 +60,68 @@ const buildDailyBusinessContext = ({ transactions, products, ingredients }) => {
   };
 };
 
+const buildPreOrderSummary = (preOrders) => {
+  const orders = [...preOrders]
+    .sort((a, b) => {
+      const pendingPriority = (order) => (order.status === 'PENDING' ? 0 : 1);
+      return pendingPriority(a) - pendingPriority(b)
+        || new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+    })
+    .map((order) => ({
+      invoiceNo: order.invoiceNo,
+      customerName: order.customerName,
+      customerPhone: order.customerPhone,
+      shippingType: order.shippingType,
+      shippingAddress: order.shippingAddress,
+      pickupTime: order.pickupTime,
+      totalAmount: order.totalAmount,
+      status: order.status,
+      paymentStatus: order.paymentStatus,
+      details: order.details.map((detail) => ({
+        menu: detail.product.name,
+        qty: detail.qty,
+        variantPiece: detail.variantPiece,
+        price: detail.price,
+        subtotal: detail.subtotal,
+      })),
+    }));
+
+  return {
+    totalCount: orders.length,
+    pendingApprovalCount: orders.filter((order) => order.status === 'PENDING').length,
+    orders,
+  };
+};
+
+const getDailyPreOrders = (prisma, start, end) => prisma.transaction.findMany({
+  where: {
+    orderSource: 'LANDING_PAGE',
+    createdAt: { gte: start, lt: end },
+  },
+  select: {
+    invoiceNo: true,
+    customerName: true,
+    customerPhone: true,
+    shippingType: true,
+    shippingAddress: true,
+    pickupTime: true,
+    totalAmount: true,
+    status: true,
+    paymentStatus: true,
+    createdAt: true,
+    details: {
+      select: {
+        qty: true,
+        variantPiece: true,
+        price: true,
+        subtotal: true,
+        product: { select: { name: true } },
+      },
+    },
+  },
+  orderBy: [{ createdAt: 'asc' }],
+});
+
 const getDailyBusinessContext = async (prisma, now = new Date()) => {
   const { start, end } = getWitaDayBounds(now);
   const transactionWhere = {
@@ -97,4 +159,23 @@ const getDailyBusinessContext = async (prisma, now = new Date()) => {
   return buildDailyBusinessContext({ transactions, products, ingredients });
 };
 
-module.exports = { getWitaDayBounds, buildDailyBusinessContext, getDailyBusinessContext };
+const getOwnerQuestionContext = async (prisma, now = new Date()) => {
+  const { start, end } = getWitaDayBounds(now);
+  const [businessContext, preOrders] = await Promise.all([
+    getDailyBusinessContext(prisma, now),
+    getDailyPreOrders(prisma, start, end),
+  ]);
+
+  return {
+    ...businessContext,
+    preOrdersToday: buildPreOrderSummary(preOrders),
+  };
+};
+
+module.exports = {
+  getWitaDayBounds,
+  buildDailyBusinessContext,
+  buildPreOrderSummary,
+  getDailyBusinessContext,
+  getOwnerQuestionContext,
+};
