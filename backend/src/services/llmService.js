@@ -81,11 +81,31 @@ const unitAliases = {
   PIECE: 'PIECE',
 };
 
+const normalizePreOrderCustomerName = (value) => {
+  if (typeof value !== 'string') return null;
+  const cleaned = value.trim()
+    .replace(/\s+/g, ' ')
+    .replace(/^(?:(?:pak|bapak|bu|ibu|mas|mbak|kak)\.?\s+)+/i, '')
+    .trim()
+    .slice(0, 100);
+  return cleaned || null;
+};
+
 const normalizeOwnerMessageIntent = (intent, ingredientList = []) => {
-  if (!intent || !['QUERY', 'RECORD_PURCHASE'].includes(intent.action)) {
+  if (!intent || !['QUERY', 'RECORD_PURCHASE', 'APPROVE_PREORDER'].includes(intent.action)) {
     throw new Error('Gemini mengembalikan action yang tidak valid.');
   }
   if (intent.action === 'QUERY') return { action: 'QUERY' };
+  if (intent.action === 'APPROVE_PREORDER') {
+    const invoiceNo = typeof intent.invoiceNo === 'string'
+      ? intent.invoiceNo.trim().toUpperCase().slice(0, 80) || null
+      : null;
+    return {
+      action: 'APPROVE_PREORDER',
+      invoiceNo,
+      customerName: normalizePreOrderCustomerName(intent.customerName),
+    };
+  }
 
   const providedId = typeof intent.ingredientId === 'string' ? intent.ingredientId.trim() : '';
   const providedName = typeof intent.ingredientName === 'string'
@@ -122,8 +142,11 @@ const parseOwnerMessageIntent = async (message, ingredientList) => {
   const result = await getClient().models.generateContent({
     model: MODEL,
     contents: [
-      'Klasifikasikan pesan owner POS Pesona sebagai QUERY atau RECORD_PURCHASE.',
+      'Klasifikasikan pesan owner POS Pesona sebagai QUERY, RECORD_PURCHASE, atau APPROVE_PREORDER.',
       'RECORD_PURCHASE hanya untuk pesan yang jelas mencatat pembelian/pengeluaran bahan baku.',
+      'APPROVE_PREORDER hanya jika owner secara jelas meminta menyetujui/ACC pre-order yang masih menunggu, misalnya "preorder atas nama Pak Andi disetujui ya" atau "ACC INV-20261221-ACAF2EC8". Pertanyaan apakah pesanan sudah disetujui adalah QUERY, bukan perintah approve.',
+      'Untuk APPROVE_PREORDER, ekstrak invoiceNo persis seperti tertulis atau null jika tidak ada; ekstrak customerName dan hilangkan sapaan umum seperti Pak, Bu, Mas, atau Mbak. Jangan mengarang identitas.',
+      'Isi null untuk field yang tidak relevan dengan action.',
       'Untuk QUERY, jangan mengubah atau menyimpan data.',
       'Cocokkan ingredientId hanya dari daftar bahan yang diberikan. Jika tidak cocok, gunakan null.',
       'quantity harus angka positif atau null; unit gunakan salah satu enum yang tersedia atau null.',
@@ -142,7 +165,7 @@ const parseOwnerMessageIntent = async (message, ingredientList) => {
       responseSchema: {
         type: Type.OBJECT,
         properties: {
-          action: { type: Type.STRING, enum: ['QUERY', 'RECORD_PURCHASE'] },
+          action: { type: Type.STRING, enum: ['QUERY', 'RECORD_PURCHASE', 'APPROVE_PREORDER'] },
           ingredientName: { type: Type.STRING, nullable: true },
           ingredientId: { type: Type.STRING, nullable: true },
           quantity: { type: Type.NUMBER, nullable: true },
@@ -153,6 +176,8 @@ const parseOwnerMessageIntent = async (message, ingredientList) => {
           },
           totalCost: { type: Type.NUMBER, nullable: true },
           note: { type: Type.STRING, nullable: true },
+          invoiceNo: { type: Type.STRING, nullable: true },
+          customerName: { type: Type.STRING, nullable: true },
         },
         required: [
           'action',
@@ -162,6 +187,8 @@ const parseOwnerMessageIntent = async (message, ingredientList) => {
           'unit',
           'totalCost',
           'note',
+          'invoiceNo',
+          'customerName',
         ],
       },
     },
@@ -245,6 +272,7 @@ module.exports = {
   answerCustomerQuestion,
   parseOwnerMessageIntent,
   normalizeOwnerMessageIntent,
+  normalizePreOrderCustomerName,
   parseRupiahAmount,
   limitWords,
   buildPublicMenu,

@@ -14,6 +14,8 @@ import api from '../../api/client';
 import { getProductImageUrl, isChickenProduct } from '../../utils/productImage';
 import { mergeCartItem } from '../../utils/cart';
 
+const formatCashInput = (value) => value.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+
 export default function KasirPOS() {
   const [products, setProducts] = useState([]);
   const [cart, setCart] = useState([]);
@@ -414,12 +416,10 @@ export default function KasirPOS() {
                     <span className="pl-3 text-xs font-bold text-gray-500">Rp</span>
                     <input
                       id="cash-received"
-                      type="number"
+                      type="text"
                       inputMode="numeric"
-                      min="0"
-                      step="1"
-                      value={cashReceived}
-                      onChange={(event) => setCashReceived(event.target.value)}
+                      value={formatCashInput(cashReceived)}
+                      onChange={(event) => setCashReceived(event.target.value.replace(/\D/g, ''))}
                       placeholder="Masukkan nominal"
                       className="w-full rounded-lg bg-transparent px-2 py-2 text-sm font-bold text-gray-800 outline-none"
                     />

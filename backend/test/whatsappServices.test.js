@@ -18,7 +18,10 @@ const {
 } = require('../src/services/llmService');
 const { verifyFonnteWebhook } = require('../src/middleware/fonnteWebhookAuth');
 const { recordOwnerPurchase } = require('../src/services/ownerPurchaseService');
-const { createWebhookHandler } = require('../src/controllers/whatsappController');
+const {
+  createWebhookHandler,
+  findPendingPreOrders,
+} = require('../src/controllers/whatsappController');
 
 test('normalizes local Indonesian WhatsApp numbers before sending', () => {
   assert.equal(normalizeWhatsAppNumber('0812 3456-7890'), '6281234567890');
@@ -275,6 +278,27 @@ test('normalizes purchase intent amounts such as 100rb and 50k', () => {
   });
 });
 
+test('normalizes pre-order approval intent and removes common customer greetings', () => {
+  assert.deepEqual(normalizeOwnerMessageIntent({
+    action: 'APPROVE_PREORDER',
+    invoiceNo: ' inv-20261221-acaf2ec8 ',
+    customerName: 'Pak Andi Wijaya',
+  }), {
+    action: 'APPROVE_PREORDER',
+    invoiceNo: 'INV-20261221-ACAF2EC8',
+    customerName: 'Andi Wijaya',
+  });
+  assert.deepEqual(normalizeOwnerMessageIntent({
+    action: 'APPROVE_PREORDER',
+    invoiceNo: null,
+    customerName: 'Bu Siti Aminah',
+  }), {
+    action: 'APPROVE_PREORDER',
+    invoiceNo: null,
+    customerName: 'Siti Aminah',
+  });
+});
+
 test('records purchase expense and converted ingredient stock atomically', async () => {
   const calls = {};
   const ingredient = {
@@ -392,15 +416,27 @@ test('customer webhook cannot invoke owner parsing or purchase writes', async ()
   let purchaseRecorderCalled = false;
   let ownerParserCalled = false;
   let dailyContextLoaderCalled = false;
+  let approvalTransactionCalled = false;
   let messageSent;
   const handler = createWebhookHandler({
     database: {
       product: { findMany: async () => [{ name: 'Ayam', price: 10000, stock: 2 }] },
       ingredient: { findMany: async () => { throw new Error('customer accessed ingredients'); } },
       transaction: { findMany: async () => { throw new Error('customer accessed transactions'); } },
+      $transaction: async () => {
+        approvalTransactionCalled = true;
+        throw new Error('customer attempted transaction write');
+      },
     },
     customerQuestionAnswerer: async () => 'Menu Ayam tersedia.',
-    ownerIntentParser: async () => { ownerParserCalled = true; return { action: 'RECORD_PURCHASE' }; },
+    ownerIntentParser: async () => {
+      ownerParserCalled = true;
+      return {
+        action: 'APPROVE_PREORDER',
+        invoiceNo: 'INV-20261221-ACAF2EC8',
+        customerName: 'Andi Wijaya',
+      };
+    },
     purchaseRecorder: async () => { purchaseRecorderCalled = true; },
     ownerContextLoader: async () => { dailyContextLoaderCalled = true; },
     sendMessage: async (target, message) => { messageSent = { target, message }; },
@@ -428,6 +464,7 @@ test('customer webhook cannot invoke owner parsing or purchase writes', async ()
   assert.equal(ownerParserCalled, false);
   assert.equal(purchaseRecorderCalled, false);
   assert.equal(dailyContextLoaderCalled, false);
+  assert.equal(approvalTransactionCalled, false);
   assert.deepEqual(messageSent, { target: '6282222222222', message: 'Menu Ayam tersedia.' });
   assert.equal(response.statusCode, 200);
   assert.deepEqual(response.body, { success: true });
@@ -478,6 +515,210 @@ test('owner query receives daily pre-order context while customer flow remains s
 
   assert.equal(answerContext, contextData);
   assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.body, { success: true });
+});
+
+test('owner approves a single pending pre-order by exact invoice atomically', async () => {
+  const previousOwner = process.env.OWNER_WHATSAPP;
+  process.env.OWNER_WHATSAPP = '6281111111111';
+  const order = {
+    id: 'order-andi',
+    invoiceNo: 'INV-20261221-ACAF2EC8',
+    customerName: 'Andi Wijaya',
+    totalAmount: 39000,
+  };
+  const calls = {};
+  let findUniqueCount = 0;
+  const tx = {
+    transaction: {
+      findUnique: async () => {
+        findUniqueCount += 1;
+        return findUniqueCount === 1
+          ? { id: order.id, orderSource: 'LANDING_PAGE', status: 'PENDING' }
+          : { ...order, status: 'APPROVED', paymentStatus: 'PAID' };
+      },
+      updateMany: async (args) => {
+        calls.update = args;
+        return { count: 1 };
+      },
+    },
+  };
+  const handler = createWebhookHandler({
+    database: {
+      ingredient: { findMany: async () => [] },
+      transaction: {
+        findMany: async (args) => {
+          calls.search = args;
+          return [order];
+        },
+      },
+      $transaction: async (callback) => callback(tx),
+    },
+    ownerIntentParser: async () => ({
+      action: 'APPROVE_PREORDER',
+      invoiceNo: order.invoiceNo,
+      customerName: 'Nama yang tidak cocok',
+    }),
+    sendMessage: async (target, message) => {
+      calls.message = { target, message };
+    },
+  });
+  const response = {
+    statusCode: 200,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    },
+  };
+
+  try {
+    await handler({
+      body: { sender: '6281111111111', message: `ACC ${order.invoiceNo}` },
+    }, response);
+  } finally {
+    if (previousOwner === undefined) delete process.env.OWNER_WHATSAPP;
+    else process.env.OWNER_WHATSAPP = previousOwner;
+  }
+
+  assert.deepEqual(calls.search.where, {
+    orderSource: 'LANDING_PAGE',
+    status: 'PENDING',
+    invoiceNo: order.invoiceNo,
+  });
+  assert.deepEqual(calls.update, {
+    where: { id: order.id, orderSource: 'LANDING_PAGE', status: 'PENDING' },
+    data: { status: 'APPROVED', paymentStatus: 'PAID' },
+  });
+  assert.equal(calls.message.target, '6281111111111');
+  assert.match(calls.message.message, /Andi Wijaya/);
+  assert.match(calls.message.message, new RegExp(order.invoiceNo));
+  assert.match(calls.message.message, /Rp\s?39\.000/);
+  assert.deepEqual(response.body, { success: true });
+});
+
+test('matches pending pre-orders by customer name without case sensitivity', async () => {
+  const pendingOrders = [
+    { id: 'order-1', invoiceNo: 'INV-1', customerName: 'Andi Wijaya' },
+    { id: 'order-2', invoiceNo: 'INV-2', customerName: 'Siti Aminah' },
+  ];
+  let query;
+  const matches = await findPendingPreOrders({
+    transaction: {
+      findMany: async (args) => {
+        query = args;
+        return pendingOrders;
+      },
+    },
+  }, {
+    invoiceNo: null,
+    customerName: 'andi',
+  });
+
+  assert.deepEqual(query.where, { orderSource: 'LANDING_PAGE', status: 'PENDING' });
+  assert.deepEqual(matches.map((order) => order.invoiceNo), ['INV-1']);
+});
+
+test('owner name approval asks for invoice when multiple pending pre-orders match', async () => {
+  const previousOwner = process.env.OWNER_WHATSAPP;
+  process.env.OWNER_WHATSAPP = '6281111111111';
+  let writeAttempted = false;
+  let messageSent;
+  const orders = [
+    { id: 'order-1', invoiceNo: 'INV-20261221-AAAA1111', customerName: 'Andi Wijaya', totalAmount: 39000 },
+    { id: 'order-2', invoiceNo: 'INV-20261221-BBBB2222', customerName: 'Andi Pratama', totalAmount: 25000 },
+  ];
+  const handler = createWebhookHandler({
+    database: {
+      ingredient: { findMany: async () => [] },
+      transaction: { findMany: async () => orders },
+      $transaction: async () => {
+        writeAttempted = true;
+        throw new Error('ambiguous orders must not be approved');
+      },
+    },
+    ownerIntentParser: async () => ({
+      action: 'APPROVE_PREORDER',
+      invoiceNo: null,
+      customerName: 'Andi',
+    }),
+    sendMessage: async (_target, message) => { messageSent = message; },
+  });
+  const response = {
+    statusCode: 200,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    },
+  };
+
+  try {
+    await handler({
+      body: { sender: '6281111111111', message: 'Preorder atas nama Andi disetujui ya' },
+    }, response);
+  } finally {
+    if (previousOwner === undefined) delete process.env.OWNER_WHATSAPP;
+    else process.env.OWNER_WHATSAPP = previousOwner;
+  }
+
+  assert.equal(writeAttempted, false);
+  assert.match(messageSent, /INV-20261221-AAAA1111/);
+  assert.match(messageSent, /INV-20261221-BBBB2222/);
+  assert.match(messageSent, /ACC <nomor invoice>/);
+  assert.deepEqual(response.body, { success: true });
+});
+
+test('owner approval for an unknown or no-longer-pending pre-order makes no changes', async () => {
+  const previousOwner = process.env.OWNER_WHATSAPP;
+  process.env.OWNER_WHATSAPP = '6281111111111';
+  let writeAttempted = false;
+  let messageSent;
+  const handler = createWebhookHandler({
+    database: {
+      ingredient: { findMany: async () => [] },
+      transaction: { findMany: async () => [] },
+      $transaction: async () => { writeAttempted = true; },
+    },
+    ownerIntentParser: async () => ({
+      action: 'APPROVE_PREORDER',
+      invoiceNo: 'INV-20261221-UNKNOWN1',
+      customerName: null,
+    }),
+    sendMessage: async (_target, message) => { messageSent = message; },
+  });
+  const response = {
+    statusCode: 200,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    },
+  };
+
+  try {
+    await handler({
+      body: { sender: '6281111111111', message: 'ACC INV-20261221-UNKNOWN1' },
+    }, response);
+  } finally {
+    if (previousOwner === undefined) delete process.env.OWNER_WHATSAPP;
+    else process.env.OWNER_WHATSAPP = previousOwner;
+  }
+
+  assert.equal(writeAttempted, false);
+  assert.match(messageSent, /tidak ditemukan atau sudah tidak berstatus PENDING/);
   assert.deepEqual(response.body, { success: true });
 });
 

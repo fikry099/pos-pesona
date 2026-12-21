@@ -34,6 +34,77 @@ const formatPurchaseConfirmation = (result) => {
   return lines.join('\n');
 };
 
+const normalizeNameForSearch = (name) => name
+  .normalize('NFKC')
+  .trim()
+  .replace(/\s+/g, ' ')
+  .toLocaleLowerCase('id-ID');
+
+const findPendingPreOrders = async (database, intent) => {
+  const where = {
+    orderSource: 'LANDING_PAGE',
+    status: 'PENDING',
+  };
+  if (intent.invoiceNo) where.invoiceNo = intent.invoiceNo;
+
+  const candidates = await database.transaction.findMany({
+    where,
+    select: {
+      id: true,
+      invoiceNo: true,
+      customerName: true,
+      totalAmount: true,
+    },
+    orderBy: { createdAt: 'asc' },
+  });
+
+  if (intent.invoiceNo) return candidates;
+  if (!intent.customerName) return [];
+
+  const searchName = normalizeNameForSearch(intent.customerName);
+  return candidates.filter((candidate) => (
+    typeof candidate.customerName === 'string'
+    && normalizeNameForSearch(candidate.customerName).includes(searchName)
+  ));
+};
+
+const approvePendingPreOrder = async (database, id) => database.$transaction(async (tx) => {
+  const current = await tx.transaction.findUnique({ where: { id } });
+  if (!current || current.orderSource !== 'LANDING_PAGE' || current.status !== 'PENDING') {
+    return null;
+  }
+
+  const result = await tx.transaction.updateMany({
+    where: { id, orderSource: 'LANDING_PAGE', status: 'PENDING' },
+    data: { status: 'APPROVED', paymentStatus: 'PAID' },
+  });
+  if (result.count !== 1) return null;
+
+  return tx.transaction.findUnique({ where: { id } });
+});
+
+const formatPreOrderApproval = (order) => {
+  const total = new Intl.NumberFormat('id-ID', {
+    style: 'currency',
+    currency: 'IDR',
+    maximumFractionDigits: 0,
+  }).format(order.totalAmount);
+
+  return [
+    '✅ Pre-order berhasil disetujui.',
+    `Pelanggan: ${order.customerName || '-'}`,
+    `Invoice: ${order.invoiceNo}`,
+    `Total: ${total}`,
+  ].join('\n');
+};
+
+const formatAmbiguousPreOrders = (customerName, orders) => [
+  `Ada beberapa pre-order pending atas nama yang cocok dengan "${customerName}". Pilih dengan nomor invoice:`,
+  ...orders.slice(0, 5).map((order) => `• ${order.customerName || '-'} — ${order.invoiceNo}`),
+  ...(orders.length > 5 ? [`dan ${orders.length - 5} pesanan lainnya`] : []),
+  'Kirim: ACC <nomor invoice>',
+].join('\n');
+
 const createWebhookHandler = ({
   database = prisma,
   sendMessage = sendWhatsAppMessage,
@@ -76,6 +147,22 @@ const createWebhookHandler = ({
           const purchase = await purchaseRecorder(database, intent, ownerMessage);
           reply = formatPurchaseConfirmation(purchase);
         }
+      } else if (intent.action === 'APPROVE_PREORDER') {
+        if (!intent.invoiceNo && !intent.customerName) {
+          reply = 'Sebutkan nomor invoice atau nama pelanggan yang ingin disetujui. Contoh: "ACC INV-20261221-ACAF2EC8".';
+        } else {
+          const matches = await findPendingPreOrders(database, intent);
+          if (matches.length === 0) {
+            reply = 'Pre-order tidak ditemukan atau sudah tidak berstatus PENDING.';
+          } else if (matches.length > 1) {
+            reply = formatAmbiguousPreOrders(intent.customerName || 'tersebut', matches);
+          } else {
+            const approvedOrder = await approvePendingPreOrder(database, matches[0].id);
+            reply = approvedOrder
+              ? formatPreOrderApproval(approvedOrder)
+              : 'Pre-order sudah berubah status atau tidak lagi PENDING. Tidak ada perubahan yang dilakukan.';
+          }
+        }
       } else {
         const contextData = await ownerContextLoader(database);
         reply = await ownerQuestionAnswerer(ownerMessage, contextData);
@@ -98,4 +185,9 @@ const createWebhookHandler = ({
 
 const handleWebhook = createWebhookHandler();
 
-module.exports = { handleWebhook, createWebhookHandler, formatPurchaseConfirmation };
+module.exports = {
+  handleWebhook,
+  createWebhookHandler,
+  formatPurchaseConfirmation,
+  findPendingPreOrders,
+};
