@@ -39,6 +39,12 @@ Pemakaian resep hanya berlaku setelah resep diaktifkan. Bahan POS dikurangi saat
 
 Biaya resep adalah estimasi berdasarkan rata-rata tertimbang biaya pembelian per satuan dasar. Fitur ini tidak mengubah `Product.cogs` maupun laporan keuangan yang memakai HPP menu saat ini. Pencatatan pembelian bahan juga belum otomatis membuat pengeluaran kas di pembukuan, jadi hindari menganggapnya sebagai integrasi akuntansi.
 
+## WhatsApp bot dan laporan Gemini
+
+Konfigurasikan `FONNTE_TOKEN`, `FONNTE_WEBHOOK_SECRET`, `OWNER_WHATSAPP`, dan `GEMINI_API_KEY` pada `.env`. Fonnte mengirim webhook ke `POST /api/whatsapp/webhook` dengan `sender` dan `message`; sertakan secret sebagai header `x-fonnte-secret` atau query `secret` pada URL webhook. Endpoint menolak request jika secret belum dikonfigurasi atau tidak cocok, agar payload `sender` tidak dapat dipalsukan untuk mengakses data owner. Nomor owner mendapat jawaban berbasis transaksi selesai hari ini (WITA) dan inventori; pengirim lain hanya mendapat informasi katalog menu, harga, dan ketersediaan.
+
+`POST /api/notifications/daily-brief` mengirim laporan harian ke `OWNER_WHATSAPP` dan memerlukan bearer token pengguna dengan role `OWNER`. Omzet hanya menjumlahkan transaksi berstatus `COMPLETED` dan pembayaran yang tidak `CANCELLED`. Stok menipis dihitung dari bahan baku aktif yang berada di bawah `minimumStock`.
+
 ### Fixture data bahan untuk demo lokal
 
 Untuk database development yang inventori bahannya masih kosong, fixture opsional dapat ditambahkan dengan PowerShell:

@@ -98,7 +98,7 @@ export default function App() {
                 }
               />
               <Route
-                path="/owner/bahan"
+                path="/owner/bahan/*"
                 element={
                   <ProtectedRoute allowedRoles={['OWNER']}>
                     <BahanBakuPage />

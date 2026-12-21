@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Swal from 'sweetalert2';
 import {
+  ArrowLeft,
   Archive,
   Boxes,
   ClipboardList,
   Clock3,
+  ChevronRight,
   Plus,
   ReceiptText,
   RefreshCw,
@@ -12,6 +14,7 @@ import {
   Utensils,
   X,
 } from 'lucide-react';
+import { Link, useLocation } from 'react-router-dom';
 import AdminLayout from '../../components/common/AdminLayout';
 import api from '../../api/client';
 
@@ -76,15 +79,40 @@ const newRecipeLine = () => ({
   quantity: '',
 });
 
-const tabs = [
-  { id: 'ingredients', label: 'Bahan baku', icon: Boxes },
-  { id: 'purchases', label: 'Pembelian', icon: ReceiptText },
-  { id: 'recipes', label: 'Resep menu', icon: Utensils },
-  { id: 'movements', label: 'Riwayat mutasi', icon: ClipboardList },
+const modules = [
+  {
+    id: 'ingredients',
+    label: 'Bahan baku',
+    description: 'Kelola daftar bahan, pantau stok, dan lakukan koreksi persediaan.',
+    icon: Boxes,
+  },
+  {
+    id: 'purchases',
+    label: 'Pembelian',
+    description: 'Catat penerimaan bahan dan lihat riwayat pembelian.',
+    icon: ReceiptText,
+  },
+  {
+    id: 'recipes',
+    label: 'Resep menu',
+    description: 'Atur bahan dan takaran untuk setiap menu.',
+    icon: Utensils,
+  },
+  {
+    id: 'movements',
+    label: 'Riwayat mutasi',
+    description: 'Tinjau perubahan stok bahan yang sudah tercatat.',
+    icon: ClipboardList,
+  },
 ];
 
 export default function BahanBakuPage() {
-  const [activeTab, setActiveTab] = useState('ingredients');
+  const location = useLocation();
+  const basePath = '/owner/bahan';
+  const currentPath = location.pathname.replace(/\/+$/, '');
+  const activeTab = currentPath.slice(basePath.length).replace(/^\/+/, '');
+  const activeModule = modules.find((module) => module.id === activeTab);
+  const isOverview = !activeModule;
   const [ingredients, setIngredients] = useState([]);
   const [products, setProducts] = useState([]);
   const [purchases, setPurchases] = useState([]);
@@ -92,6 +120,8 @@ export default function BahanBakuPage() {
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
   const [saving, setSaving] = useState(false);
+  const [showIngredientModal, setShowIngredientModal] = useState(false);
+  const [showPurchaseModal, setShowPurchaseModal] = useState(false);
   const [ingredientForm, setIngredientForm] = useState({
     name: '',
     baseUnit: 'GRAM',
@@ -166,6 +196,7 @@ export default function BahanBakuPage() {
         minimumStock: Number(ingredientForm.minimumStock) || 0,
       });
       setIngredientForm({ name: '', baseUnit: 'GRAM', minimumStock: '' });
+      setShowIngredientModal(false);
       await loadData();
       await Swal.fire({
         icon: 'success',
@@ -224,6 +255,7 @@ export default function BahanBakuPage() {
         note: '',
         items: [newPurchaseLine()],
       });
+      setShowPurchaseModal(false);
       await loadData();
       await Swal.fire({
         icon: 'success',
@@ -344,43 +376,78 @@ export default function BahanBakuPage() {
       <div className="w-full space-y-5">
         <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-gray-100 bg-white p-5 shadow-xs">
           <div className="flex items-center gap-3">
+            {!isOverview && (
+              <Link
+                to={basePath}
+                aria-label="Kembali ke modul"
+                title="Kembali ke modul"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-gray-200 text-gray-600 transition hover:border-red-200 hover:bg-red-50 hover:text-red-700"
+              >
+                <ArrowLeft className="h-5 w-5" />
+              </Link>
+            )}
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-600">
-              <Boxes className="h-5 w-5" />
+              {activeModule ? <activeModule.icon className="h-5 w-5" /> : <Boxes className="h-5 w-5" />}
             </span>
             <div>
-              <h1 className="text-xl font-black text-gray-900">Bahan Baku & Resep</h1>
+              <h1 className="text-xl font-black text-gray-900">
+                {activeModule?.label || 'Bahan Baku & Resep'}
+              </h1>
               <p className="mt-1 text-sm text-gray-500">
-                Catat pembelian, pantau stok bahan, dan atur pemakaian per menu.
+                {activeModule?.description || 'Pilih modul untuk mengelola bahan baku, pembelian, resep, atau riwayat mutasi.'}
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={loadData}
-            disabled={loading}
-            className="rounded-xl p-2.5 text-gray-500 transition hover:bg-gray-100 hover:text-red-600 disabled:opacity-60"
-            aria-label="Muat ulang data bahan baku"
-          >
-            <RefreshCw className={`h-5 w-5 ${loading ? 'animate-spin' : ''}`} />
-          </button>
+          {isOverview || activeTab === 'movements' ? (
+            <button
+              type="button"
+              onClick={loadData}
+              disabled={loading}
+              className="rounded-xl p-2.5 text-gray-500 transition hover:bg-gray-100 hover:text-red-600 disabled:opacity-60"
+              aria-label="Muat ulang data bahan baku"
+            >
+              <RefreshCw className={`h-5 w-5 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+          ) : activeTab === 'ingredients' ? (
+            <button
+              type="button"
+              onClick={() => setShowIngredientModal(true)}
+              className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-red-700"
+            >
+              <Plus className="h-4 w-4" />
+              Tambah bahan
+            </button>
+          ) : activeTab === 'purchases' ? (
+            <button
+              type="button"
+              onClick={() => setShowPurchaseModal(true)}
+              disabled={ingredients.length === 0}
+              className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <Plus className="h-4 w-4" />
+              Catat pembelian
+            </button>
+          ) : (
+            null
+          )}
         </section>
 
-        <section className="grid gap-3 sm:grid-cols-3">
+        {isOverview && <section className="grid gap-3 sm:grid-cols-3">
           <div className="rounded-2xl border border-gray-100 bg-white p-4 shadow-xs">
             <p className="text-xs font-bold uppercase tracking-wide text-gray-500">Bahan aktif</p>
-            <p className="mt-1 text-2xl font-black text-gray-900">{ingredients.length}</p>
+            <p className="mt-1 text-2xl font-black text-gray-900">{loading ? '...' : ingredients.length}</p>
           </div>
           <div className="rounded-2xl border border-gray-100 bg-white p-4 shadow-xs">
             <p className="text-xs font-bold uppercase tracking-wide text-gray-500">Perlu restok</p>
             <p className={`mt-1 text-2xl font-black ${lowStockCount ? 'text-amber-600' : 'text-gray-900'}`}>
-              {lowStockCount}
+              {loading ? '...' : lowStockCount}
             </p>
           </div>
           <div className="rounded-2xl border border-gray-100 bg-white p-4 shadow-xs">
             <p className="text-xs font-bold uppercase tracking-wide text-gray-500">Resep aktif</p>
-            <p className="mt-1 text-2xl font-black text-gray-900">{activeRecipeCount}</p>
+            <p className="mt-1 text-2xl font-black text-gray-900">{loading ? '...' : activeRecipeCount}</p>
           </div>
-        </section>
+        </section>}
 
         {errorMessage && (
           <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-100 bg-red-50 p-4 text-sm text-red-800">
@@ -391,29 +458,28 @@ export default function BahanBakuPage() {
           </div>
         )}
 
-        <div role="tablist" aria-label="Bagian bahan baku" className="overflow-x-auto border-b border-gray-200">
-          <div className="flex min-w-max gap-2">
-            {tabs.map(({ id, label, icon: Icon }) => (
-              <button
+        {isOverview ? (
+          <section aria-label="Pilih modul bahan dan resep" className="grid gap-4 sm:grid-cols-2">
+            {modules.map(({ id, label, description, icon: Icon }) => (
+              <Link
                 key={id}
-                type="button"
-                role="tab"
-                aria-selected={activeTab === id}
-                onClick={() => setActiveTab(id)}
-                className={`inline-flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-bold transition ${
-                  activeTab === id
-                    ? 'border-red-600 text-red-700'
-                    : 'border-transparent text-gray-500 hover:text-gray-800'
-                }`}
+                to={`${basePath}/${id}`}
+                className="group flex min-h-40 items-start gap-4 rounded-2xl border border-gray-100 bg-white p-5 shadow-xs transition hover:-translate-y-0.5 hover:border-red-200 hover:shadow-md"
               >
-                <Icon className="h-4 w-4" />
-                {label}
-              </button>
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-600 transition group-hover:bg-red-600 group-hover:text-white">
+                  <Icon className="h-5 w-5" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center justify-between gap-3">
+                    <span className="text-base font-extrabold text-gray-900">{label}</span>
+                    <ChevronRight className="h-5 w-5 shrink-0 text-gray-400 transition group-hover:translate-x-1 group-hover:text-red-600" />
+                  </span>
+                  <span className="mt-2 block text-sm leading-6 text-gray-500">{description}</span>
+                </span>
+              </Link>
             ))}
-          </div>
-        </div>
-
-        {loading ? (
+          </section>
+        ) : loading ? (
           <div className="flex items-center justify-center gap-2 rounded-2xl border border-gray-100 bg-white p-12 text-sm font-medium text-gray-500">
             <RefreshCw className="h-4 w-4 animate-spin" />
             Memuat data bahan baku...
@@ -422,58 +488,6 @@ export default function BahanBakuPage() {
           <>
             {activeTab === 'ingredients' && (
               <div className="space-y-4">
-                <form onSubmit={handleCreateIngredient} className="rounded-2xl border border-gray-100 bg-white p-5 shadow-xs">
-                  <h2 className="text-base font-extrabold text-gray-900">Tambah bahan baku</h2>
-                  <p className="mt-1 text-sm text-gray-500">
-                    Satuan dasar dipakai untuk stok dan resep. Pembelian bisa dicatat dalam kg atau liter.
-                  </p>
-                  <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,2fr)_minmax(140px,1fr)_minmax(180px,1fr)_auto] xl:items-end">
-                    <label className="space-y-1.5 text-sm font-semibold text-gray-700">
-                      Nama bahan
-                      <input
-                        required
-                        maxLength={120}
-                        value={ingredientForm.name}
-                        onChange={(event) => setIngredientForm((current) => ({ ...current, name: event.target.value }))}
-                        placeholder="Contoh: Ayam fillet"
-                        className="w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-red-300 focus:ring-2 focus:ring-red-100"
-                      />
-                    </label>
-                    <label className="space-y-1.5 text-sm font-semibold text-gray-700">
-                      Satuan dasar
-                      <select
-                        value={ingredientForm.baseUnit}
-                        onChange={(event) => setIngredientForm((current) => ({ ...current, baseUnit: event.target.value }))}
-                        className="w-full rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-red-300 focus:ring-2 focus:ring-red-100"
-                      >
-                        <option value="GRAM">Berat (g)</option>
-                        <option value="MILLILITER">Volume (ml)</option>
-                        <option value="PIECE">Satuan (pcs)</option>
-                      </select>
-                    </label>
-                    <label className="space-y-1.5 text-sm font-semibold text-gray-700">
-                      Batas minimum ({baseUnits[ingredientForm.baseUnit]})
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.001"
-                        value={ingredientForm.minimumStock}
-                        onChange={(event) => setIngredientForm((current) => ({ ...current, minimumStock: event.target.value }))}
-                        placeholder="0"
-                        className="w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-red-300 focus:ring-2 focus:ring-red-100"
-                      />
-                    </label>
-                    <button
-                      type="submit"
-                      disabled={saving}
-                      className="inline-flex items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-red-700 disabled:opacity-60"
-                    >
-                      <Plus className="h-4 w-4" />
-                      Tambah bahan
-                    </button>
-                  </div>
-                </form>
-
                 <div className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-xs">
                   <div className="border-b border-gray-100 px-5 py-4">
                     <h2 className="text-base font-extrabold text-gray-900">Stok bahan tersedia</h2>
@@ -561,13 +575,38 @@ export default function BahanBakuPage() {
 
             {activeTab === 'purchases' && (
               <div className="space-y-4">
-                <form onSubmit={handleCreatePurchase} className="space-y-4 rounded-2xl border border-gray-100 bg-white p-5 shadow-xs">
-                  <div>
-                    <h2 className="text-base font-extrabold text-gray-900">Catat pembelian bahan</h2>
-                    <p className="mt-1 text-sm text-gray-500">
-                      Simpan sebagai penerimaan stok. Jumlah kg dan liter otomatis dikonversi ke satuan dasar.
-                    </p>
-                  </div>
+                {showPurchaseModal && (
+                  <div
+                    className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/50 p-4"
+                    onClick={(event) => {
+                      if (event.target === event.currentTarget) setShowPurchaseModal(false);
+                    }}
+                  >
+                    <form
+                      role="dialog"
+                      aria-modal="true"
+                      aria-labelledby="purchase-modal-title"
+                      onSubmit={handleCreatePurchase}
+                      className="max-h-[90vh] w-full max-w-5xl space-y-4 overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <h2 id="purchase-modal-title" className="text-base font-extrabold text-gray-900">
+                            Catat pembelian bahan
+                          </h2>
+                          <p className="mt-1 text-sm text-gray-500">
+                            Simpan sebagai penerimaan stok. Jumlah kg dan liter otomatis dikonversi ke satuan dasar.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowPurchaseModal(false)}
+                          className="rounded-lg p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-700"
+                          aria-label="Tutup form pembelian"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
                   <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                     <label className="space-y-1.5 text-sm font-semibold text-gray-700">
                       Pemasok (opsional)
@@ -718,7 +757,14 @@ export default function BahanBakuPage() {
                     </div>
                   </div>
 
-                  <div className="flex justify-end border-t border-gray-100 pt-4">
+                  <div className="flex justify-end gap-2 border-t border-gray-100 pt-4">
+                    <button
+                      type="button"
+                      onClick={() => setShowPurchaseModal(false)}
+                      className="rounded-xl bg-gray-100 px-4 py-2.5 text-sm font-bold text-gray-700 hover:bg-gray-200"
+                    >
+                      Batal
+                    </button>
                     <button
                       type="submit"
                       disabled={saving || ingredients.length === 0}
@@ -728,7 +774,9 @@ export default function BahanBakuPage() {
                       Simpan pembelian
                     </button>
                   </div>
-                </form>
+                    </form>
+                  </div>
+                )}
 
                 <div className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-xs">
                   <div className="border-b border-gray-100 px-5 py-4">
@@ -999,6 +1047,96 @@ export default function BahanBakuPage() {
           </>
         )}
       </div>
+
+      {showIngredientModal && activeTab === 'ingredients' && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/50 p-4"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setShowIngredientModal(false);
+          }}
+        >
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="ingredient-modal-title"
+            onSubmit={handleCreateIngredient}
+            className="w-full max-w-2xl space-y-4 rounded-2xl bg-white p-5 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="ingredient-modal-title" className="text-lg font-extrabold text-gray-900">
+                  Tambah bahan baku
+                </h2>
+                <p className="mt-1 text-sm text-gray-500">
+                  Satuan dasar dipakai untuk stok dan resep. Pembelian bisa dicatat dalam kg atau liter.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowIngredientModal(false)}
+                className="rounded-lg p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-700"
+                aria-label="Tutup form bahan baku"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="space-y-1.5 text-sm font-semibold text-gray-700">
+                Nama bahan
+                <input
+                  required
+                  maxLength={120}
+                  value={ingredientForm.name}
+                  onChange={(event) => setIngredientForm((current) => ({ ...current, name: event.target.value }))}
+                  placeholder="Contoh: Ayam fillet"
+                  className="w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-red-300 focus:ring-2 focus:ring-red-100"
+                />
+              </label>
+              <label className="space-y-1.5 text-sm font-semibold text-gray-700">
+                Satuan dasar
+                <select
+                  value={ingredientForm.baseUnit}
+                  onChange={(event) => setIngredientForm((current) => ({ ...current, baseUnit: event.target.value }))}
+                  className="w-full rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-red-300 focus:ring-2 focus:ring-red-100"
+                >
+                  <option value="GRAM">Berat (g)</option>
+                  <option value="MILLILITER">Volume (ml)</option>
+                  <option value="PIECE">Satuan (pcs)</option>
+                </select>
+              </label>
+              <label className="space-y-1.5 text-sm font-semibold text-gray-700 sm:col-span-2">
+                Batas minimum ({baseUnits[ingredientForm.baseUnit]})
+                <input
+                  type="number"
+                  min="0"
+                  step="0.001"
+                  value={ingredientForm.minimumStock}
+                  onChange={(event) => setIngredientForm((current) => ({ ...current, minimumStock: event.target.value }))}
+                  placeholder="0"
+                  className="w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-red-300 focus:ring-2 focus:ring-red-100"
+                />
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 border-t border-gray-100 pt-4">
+              <button
+                type="button"
+                onClick={() => setShowIngredientModal(false)}
+                className="rounded-xl bg-gray-100 px-4 py-2.5 text-sm font-bold text-gray-700 hover:bg-gray-200"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-red-700 disabled:opacity-60"
+              >
+                <Plus className="h-4 w-4" />
+                Tambah bahan
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {adjustingIngredient && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/50 p-4">

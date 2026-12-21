@@ -24,6 +24,8 @@ const transactionRoutes = require('./routes/transactionRoutes');
 const expenseRoutes = require('./routes/expenseRoutes');
 const predictionRoutes = require('./routes/predictionRoutes');
 const ingredientRoutes = require('./routes/ingredientRoutes');
+const whatsappRoutes = require('./routes/whatsappRoutes');
+const notificationRoutes = require('./routes/notificationRoutes');
 
 // Middlewares
 app.use(cors({
@@ -45,6 +47,8 @@ app.use('/api/transactions', transactionRoutes);
 app.use('/api/expenses', expenseRoutes);
 app.use('/api/predictions', predictionRoutes);
 app.use('/api/ingredients', ingredientRoutes);
+app.use('/api/whatsapp', whatsappRoutes);
+app.use('/api/notifications', notificationRoutes);
 app.use('/api/auth', authRoutes);
 
 // Health Check

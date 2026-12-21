@@ -21,7 +21,10 @@ export default function Sidebar({
     localStorage.removeItem('token');
   }
 
-  const isActive = (path) => location.pathname === path;
+  const isActive = (path, includeNested = false) => (
+    location.pathname === path
+    || (includeNested && location.pathname.startsWith(`${path}/`))
+  );
 
   const handleLogout = () => {
     Swal.fire({
@@ -200,7 +203,7 @@ export default function Sidebar({
                 to="/owner/bahan"
                 title="Bahan & Resep"
                 className={`flex items-center gap-3 px-3.5 py-3 rounded-2xl text-sm font-bold transition ${
-                  isActive('/owner/bahan')
+                  isActive('/owner/bahan', true)
                     ? 'bg-red-600 text-white shadow-lg shadow-red-600/30'
                     : 'text-slate-400 hover:bg-slate-800 hover:text-white'
                 }`}
