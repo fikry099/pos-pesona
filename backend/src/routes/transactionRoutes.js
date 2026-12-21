@@ -6,6 +6,7 @@ const {
   createTransaction,
   getAllTransactions,
   getPendingOrdersCount,
+  getTransactionReceipt,
   getTransactionHistory,
   updateOrderStatus,
   approveOrder,
@@ -16,6 +17,7 @@ router.post('/checkout', optionalAuthenticate, createTransaction);
 
 router.get('/pending-count', authenticate, authorize('KASIR'), getPendingOrdersCount);
 router.get('/history', authenticate, authorize('KASIR'), getTransactionHistory);
+router.get('/:id/receipt', authenticate, authorize('KASIR'), getTransactionReceipt);
 router.get('/', authenticate, authorize('KASIR'), getAllTransactions);
 
 router.patch('/:id/status', authenticate, authorize('KASIR'), updateOrderStatus);

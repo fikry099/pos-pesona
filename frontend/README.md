@@ -1,5 +1,11 @@
 # React + Vite
 
+## Cetak nota kasir
+
+Nota dicetak melalui dialog browser (`window.print()`); pilih printer termal USB/Bluetooth yang tersedia di sistem operasi. Lebar default 58 mm dapat diubah menjadi 80 mm melalui `VITE_RECEIPT_PAPER_WIDTH=80mm`. Nama usaha, alamat, dan kontak opsional dapat diatur dengan `VITE_STORE_NAME`, `VITE_STORE_ADDRESS`, dan `VITE_STORE_CONTACT`.
+
+Pembayaran tunai meminta nominal uang diterima dan menghitung kembalian otomatis; nilainya disimpan bersama transaksi untuk cetak ulang. Nota transaksi lama yang belum memiliki data tersebut menandai nilainya sebagai “Belum dicatat”. QRIS menampilkan total sebagai nilai dibayar dan kembalian Rp0.
+
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
 Currently, two official plugins are available:

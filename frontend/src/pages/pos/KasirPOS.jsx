@@ -9,6 +9,7 @@ import {
 import { useEffect, useState } from 'react';
 import Swal from 'sweetalert2';
 import AdminLayout from '../../components/common/AdminLayout';
+import ReceiptPrint from '../../components/pos/ReceiptPrint';
 import api from '../../api/client';
 import { getProductImageUrl, isChickenProduct } from '../../utils/productImage';
 import { mergeCartItem } from '../../utils/cart';
@@ -18,8 +19,10 @@ export default function KasirPOS() {
   const [cart, setCart] = useState([]);
   const [loading, setLoading] = useState(true);
   const [paymentMethod, setPaymentMethod] = useState('CASH');
+  const [cashReceived, setCashReceived] = useState('');
   const [orderType, setOrderType] = useState('DINE_IN');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [receiptTransaction, setReceiptTransaction] = useState(null);
 
   // State Modal Pilih Potongan Ayam di Kasir
   const [selectedProduct, setSelectedProduct] = useState(null);
@@ -68,6 +71,12 @@ export default function KasirPOS() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!receiptTransaction) return undefined;
+    const timer = window.setTimeout(() => window.print(), 50);
+    return () => window.clearTimeout(timer);
+  }, [receiptTransaction]);
 
   // 1. Klik Tombol "+ Tambah Ke Nota" di Produk
   const handleOpenVariantModal = (product) => {
@@ -159,11 +168,25 @@ export default function KasirPOS() {
   };
 
   const totalAmount = cart.reduce((acc, item) => acc + item.price * item.qty, 0);
+  const cashReceivedAmount = cashReceived === '' ? null : Number(cashReceived);
+  const isCashPaymentValid = Number.isSafeInteger(cashReceivedAmount)
+    && cashReceivedAmount >= totalAmount;
+  const cashDifference = cashReceivedAmount === null ? null : cashReceivedAmount - totalAmount;
+  const formatCurrency = (amount) => `Rp ${Number(amount).toLocaleString('id-ID')}`;
 
   // Proses Checkout Transaksi Kasir
   const handleCheckout = async () => {
     if (cart.length === 0) {
       Swal.fire({ icon: 'warning', title: 'Keranjang Masih Kosong', confirmColor: '#DC2626' });
+      return;
+    }
+
+    if (paymentMethod === 'CASH' && !isCashPaymentValid) {
+      Swal.fire({
+        icon: 'warning',
+        title: 'Uang Tunai Belum Cukup',
+        text: 'Masukkan nominal tunai yang sama atau lebih besar dari total transaksi.',
+      });
       return;
     }
 
@@ -173,6 +196,7 @@ export default function KasirPOS() {
         orderType,
         orderSource: 'POS',
         paymentMethod,
+        ...(paymentMethod === 'CASH' && { amountPaid: cashReceivedAmount }),
         items: cart.map((item) => ({
           productId: item.productId,
           variantPiece: item.variantPiece,
@@ -183,22 +207,23 @@ export default function KasirPOS() {
       const res = await api.post('/transactions/checkout', payload);
 
       if (res.data.success) {
-        const invoiceNo = res.data.data.invoiceNo;
+        const transaction = res.data.data;
         setCart([]);
+        setCashReceived('');
         fetchData();
 
         Swal.fire({
           icon: 'success',
           title: 'Transaksi Berhasil!',
-          text: `No. Nota: ${invoiceNo}`,
+          text: `No. Nota: ${transaction.invoiceNo}`,
           showCancelButton: true,
-          confirmButtonText: 'Cetak Struk 🖨️',
+          confirmButtonText: 'Cetak Nota 🖨️',
           cancelButtonText: 'Tutup',
           confirmButtonColor: '#16A34A',
           cancelButtonColor: '#6B7280'
         }).then((result) => {
           if (result.isConfirmed) {
-            alert(`Mencetak Struk Kasir untuk Invoice: ${invoiceNo}`);
+            setReceiptTransaction(transaction);
           }
         });
       }
@@ -353,17 +378,71 @@ export default function KasirPOS() {
 
             {/* Ringkasan Bayar */}
             <div className="border-t border-gray-100 pt-3 mt-2 space-y-2.5">
-              <div className="flex justify-between items-center text-xs">
-                <span className="text-gray-500 font-semibold">Metode Bayar:</span>
-                <select
-                  value={paymentMethod}
-                  onChange={(e) => setPaymentMethod(e.target.value)}
-                  className="bg-gray-50 border border-gray-200 rounded-lg text-xs p-1 font-bold text-gray-700 focus:outline-none"
-                >
-                  <option value="CASH">Tunai (Cash)</option>
-                  <option value="QRIS">QRIS / Non-Tunai</option>
-                </select>
+              <div className="space-y-2">
+                <span className="text-xs font-semibold text-gray-500">Metode Bayar:</span>
+                <div role="group" aria-label="Metode pembayaran" className="grid grid-cols-2 gap-2">
+                  {[
+                    { value: 'CASH', label: 'Tunai (Cash)' },
+                    { value: 'QRIS', label: 'QRIS / Non-Tunai' },
+                  ].map((method) => (
+                    <button
+                      key={method.value}
+                      type="button"
+                      aria-pressed={paymentMethod === method.value}
+                      onClick={() => {
+                        if (paymentMethod !== method.value) setCashReceived('');
+                        setPaymentMethod(method.value);
+                      }}
+                      className={`rounded-xl border px-3 py-2.5 text-xs font-bold transition ${
+                        paymentMethod === method.value
+                          ? 'border-red-600 bg-red-50 text-red-700 ring-1 ring-red-600'
+                          : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
+                      }`}
+                    >
+                      {method.label}
+                    </button>
+                  ))}
+                </div>
               </div>
+
+              {paymentMethod === 'CASH' && (
+                <div className="space-y-2 rounded-xl bg-gray-50 p-3">
+                  <label htmlFor="cash-received" className="block text-xs font-semibold text-gray-600">
+                    Uang Tunai Diterima
+                  </label>
+                  <div className="flex items-center rounded-lg border border-gray-200 bg-white focus-within:border-red-400 focus-within:ring-2 focus-within:ring-red-100">
+                    <span className="pl-3 text-xs font-bold text-gray-500">Rp</span>
+                    <input
+                      id="cash-received"
+                      type="number"
+                      inputMode="numeric"
+                      min="0"
+                      step="1"
+                      value={cashReceived}
+                      onChange={(event) => setCashReceived(event.target.value)}
+                      placeholder="Masukkan nominal"
+                      className="w-full rounded-lg bg-transparent px-2 py-2 text-sm font-bold text-gray-800 outline-none"
+                    />
+                  </div>
+                  <div className="flex justify-between gap-2 text-xs">
+                    <span className="font-semibold text-gray-600">
+                      {cashDifference !== null && cashDifference < 0 ? 'Kurang' : 'Kembalian'}
+                    </span>
+                    <span className={`font-extrabold ${
+                      cashDifference !== null && cashDifference < 0 ? 'text-red-600' : 'text-gray-900'
+                    }`}>
+                      {cashDifference === null
+                        ? '—'
+                        : formatCurrency(Math.abs(cashDifference))}
+                    </span>
+                  </div>
+                  {cashReceived !== '' && !Number.isSafeInteger(cashReceivedAmount) && (
+                    <p className="text-[11px] font-semibold text-red-600">
+                      Masukkan nominal rupiah berupa bilangan bulat.
+                    </p>
+                  )}
+                </div>
+              )}
 
               <div className="flex justify-between items-center pt-2 border-t border-dashed">
                 <span className="font-bold text-gray-700 text-xs">Total Bayar:</span>
@@ -374,9 +453,9 @@ export default function KasirPOS() {
 
               <button
                 onClick={handleCheckout}
-                disabled={cart.length === 0 || isSubmitting}
+                disabled={cart.length === 0 || isSubmitting || (paymentMethod === 'CASH' && !isCashPaymentValid)}
                 className={`w-full py-2.5 rounded-xl font-extrabold text-xs text-white shadow-sm transition flex items-center justify-center gap-2 ${
-                  cart.length > 0 && !isSubmitting
+                  cart.length > 0 && !isSubmitting && (paymentMethod !== 'CASH' || isCashPaymentValid)
                     ? 'bg-gradient-to-r from-red-600 to-orange-500 hover:from-red-700 hover:to-orange-600'
                     : 'bg-gray-300 cursor-not-allowed'
                 }`}
@@ -436,6 +515,7 @@ export default function KasirPOS() {
         )}
 
       </div>
+      <ReceiptPrint transaction={receiptTransaction} />
     </AdminLayout>
   );
 }

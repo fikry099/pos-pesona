@@ -233,6 +233,8 @@ model Transaction {
   orderSource   OrderSource   @default(POS)
   shippingType  ShippingType  @default(PICKUP)
   totalAmount   Float // Total Omzet
+  amountPaid    Float?
+  changeAmount  Float?
   totalCogs     Float // Total Modal / HPP
   paymentMethod PaymentMethod @default(CASH)
   paymentStatus PaymentStatus @default(PENDING)

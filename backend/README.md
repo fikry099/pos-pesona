@@ -15,6 +15,10 @@ The cashier history page uses `GET /api/transactions/history` with server-side f
 
 The cashier sidebar uses `GET /api/transactions/pending-count` to refresh the number of unapproved landing-page orders without downloading the full transaction list. It is restricted to the `KASIR` role and indexed by order source and status.
 
+Kasir dapat mengambil rincian untuk cetak ulang melalui `GET /api/transactions/:id/receipt`; endpoint ini juga dibatasi untuk role `KASIR`.
+
+Checkout POS menyimpan nominal uang diterima dan kembalian untuk pembayaran tunai; nominal yang diterima tidak boleh kurang dari total transaksi. Pembayaran QRIS POS menyimpan total sebagai nilai dibayar dan kembalian nol. Terapkan migrasi Prisma terbaru sebelum menggunakan perubahan ini.
+
 ## Grafik dashboard keuangan owner
 
 `GET /api/expenses/analytics/trend?days=7` mengembalikan tren harian omzet, HPP, pengeluaran, dan laba bersih dalam rentang 7, 30, atau 90 hari. Hari bisnis mengikuti zona waktu WITA. Omzet dan HPP hanya menghitung transaksi lunas yang tidak dibatalkan; rincian kategori biaya berasal dari pengeluaran yang dicatat di pembukuan. Pembelian pada modul Bahan & Resep belum otomatis dihitung sebagai pengeluaran.

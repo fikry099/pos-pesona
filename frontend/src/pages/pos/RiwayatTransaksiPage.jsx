@@ -3,11 +3,13 @@ import {
   ChevronLeft,
   ChevronRight,
   History,
+  Printer,
   RefreshCw,
   RotateCcw,
   Search,
 } from 'lucide-react';
 import AdminLayout from '../../components/common/AdminLayout';
+import ReceiptPrint from '../../components/pos/ReceiptPrint';
 import api from '../../api/client';
 
 const initialFilters = {
@@ -70,6 +72,8 @@ export default function RiwayatTransaksiPage() {
   });
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
+  const [printingTransactionId, setPrintingTransactionId] = useState(null);
+  const [receiptTransaction, setReceiptTransaction] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -112,6 +116,12 @@ export default function RiwayatTransaksiPage() {
     };
   }, [filters, page, pageSize, refreshKey]);
 
+  useEffect(() => {
+    if (!receiptTransaction) return undefined;
+    const timer = window.setTimeout(() => window.print(), 50);
+    return () => window.clearTimeout(timer);
+  }, [receiptTransaction]);
+
   const handleFilterChange = (event) => {
     const { name, value } = event.target;
     setDraftFilters((current) => ({ ...current, [name]: value }));
@@ -150,6 +160,26 @@ export default function RiwayatTransaksiPage() {
     setErrorMessage('');
     setPage(1);
     setPageSize(Number(event.target.value));
+  };
+
+  const printReceipt = async (transactionId) => {
+    setPrintingTransactionId(transactionId);
+    setErrorMessage('');
+    try {
+      const response = await api.get(`/transactions/${encodeURIComponent(transactionId)}/receipt`);
+      if (!response.data.success) {
+        throw new Error(response.data.message || 'Gagal mengambil data nota.');
+      }
+      setReceiptTransaction(response.data.data);
+    } catch (error) {
+      setErrorMessage(
+        error.response?.data?.message
+          || error.message
+          || 'Gagal mengambil data nota.',
+      );
+    } finally {
+      setPrintingTransactionId(null);
+    }
   };
 
   const firstItem = pagination.totalItems === 0
@@ -337,12 +367,13 @@ export default function RiwayatTransaksiPage() {
                   <th className="p-4">Metode Bayar</th>
                   <th className="p-4">Status</th>
                   <th className="p-4 text-right">Total Transaksi</th>
+                  <th className="p-4 text-center">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 font-medium">
                 {loading ? (
                   <tr>
-                    <td colSpan={7} className="py-12 text-center text-gray-400">
+                    <td colSpan={8} className="py-12 text-center text-gray-400">
                       <span className="inline-flex items-center gap-2">
                         <RefreshCw className="h-4 w-4 animate-spin" />
                         Memuat transaksi...
@@ -351,7 +382,7 @@ export default function RiwayatTransaksiPage() {
                   </tr>
                 ) : transactions.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-12 text-center text-gray-400">
+                    <td colSpan={8} className="py-12 text-center text-gray-400">
                       Tidak ada transaksi yang sesuai dengan filter.
                     </td>
                   </tr>
@@ -383,6 +414,18 @@ export default function RiwayatTransaksiPage() {
                     </td>
                     <td className="whitespace-nowrap p-4 text-right font-black text-gray-900">
                       Rp {currencyFormatter.format(transaction.totalAmount)}
+                    </td>
+                    <td className="p-4 text-center">
+                      <button
+                        type="button"
+                        onClick={() => printReceipt(transaction.id)}
+                        disabled={printingTransactionId !== null}
+                        className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-gray-200 px-3 py-2 text-xs font-bold text-gray-700 transition hover:border-red-200 hover:bg-red-50 hover:text-red-700 disabled:cursor-wait disabled:opacity-60"
+                        aria-label={`Cetak ulang nota ${transaction.invoiceNo}`}
+                      >
+                        <Printer className="h-3.5 w-3.5" />
+                        {printingTransactionId === transaction.id ? 'Memuat...' : 'Cetak'}
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -419,6 +462,7 @@ export default function RiwayatTransaksiPage() {
           </div>
         </div>
       </div>
+      <ReceiptPrint transaction={receiptTransaction} />
     </AdminLayout>
   );
 }

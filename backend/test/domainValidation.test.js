@@ -1,7 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { parseProductInput } = require('../src/controllers/productController');
-const { parseCheckout } = require('../src/controllers/transactionController');
+const {
+  calculatePaymentAmounts,
+  parseCheckout,
+} = require('../src/controllers/transactionController');
 const { getImageExtension } = require('../src/middleware/productUpload');
 
 test('product input normalizes menu data and validates stock', () => {
@@ -60,6 +63,29 @@ test('checkout accepts a valid public pre-order and ignores client pricing', () 
   assert.equal(order.items[0].qty, 2);
   assert.equal(order.shippingAddress, 'Jl. Pesona No. 1');
   assert.equal(Object.hasOwn(order, 'totalAmount'), false);
+});
+
+test('cash payment requires enough whole rupiah and calculates change', () => {
+  assert.deepEqual(calculatePaymentAmounts(27500, 'CASH', null), {
+    amountPaid: null,
+    changeAmount: null,
+  });
+  assert.deepEqual(calculatePaymentAmounts(27500, 'CASH', 50000), {
+    amountPaid: 50000,
+    changeAmount: 22500,
+  });
+  assert.deepEqual(calculatePaymentAmounts(27500, 'QRIS', null), {
+    amountPaid: 27500,
+    changeAmount: 0,
+  });
+  assert.throws(
+    () => calculatePaymentAmounts(27500, 'CASH', 20000),
+    (error) => error.status === 400,
+  );
+  assert.throws(
+    () => calculatePaymentAmounts(27500, 'CASH', '50000'),
+    (error) => error.status === 400,
+  );
 });
 
 test('uploaded images must match supported file signatures', () => {

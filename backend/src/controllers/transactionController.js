@@ -21,6 +21,32 @@ const generateInvoiceNo = () => {
   return `INV-${date}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
 };
 
+const calculatePaymentAmounts = (totalAmount, paymentMethod, amountPaid) => {
+  if (!Number.isFinite(totalAmount) || totalAmount < 0) {
+    throw new HttpError(400, 'Total transaksi tidak valid untuk pembayaran.');
+  }
+
+  if (paymentMethod === 'QRIS') {
+    return { amountPaid: totalAmount, changeAmount: 0 };
+  }
+
+  if (amountPaid === undefined || amountPaid === null) {
+    return { amountPaid: null, changeAmount: null };
+  }
+
+  if (
+    !Number.isSafeInteger(amountPaid)
+    || amountPaid < totalAmount
+  ) {
+    throw new HttpError(400, 'Uang tunai yang diterima harus berupa angka bulat dan minimal sama dengan total transaksi.');
+  }
+
+  return {
+    amountPaid,
+    changeAmount: amountPaid - totalAmount,
+  };
+};
+
 const parsePositiveIntegerQuery = (value, field, defaultValue, maximum) => {
   if (value === undefined || value === '') return defaultValue;
   if (typeof value !== 'string' || !/^\d+$/.test(value)) {
@@ -272,6 +298,9 @@ const createTransaction = async (req, res) => {
         (total, item) => total + productsById.get(item.productId).cogs * item.qty,
         0,
       );
+      const paymentAmounts = order.isPos
+        ? calculatePaymentAmounts(totalAmount, order.paymentMethod, req.body.amountPaid)
+        : { amountPaid: null, changeAmount: null };
 
       const created = await tx.transaction.create({
         data: {
@@ -281,6 +310,8 @@ const createTransaction = async (req, res) => {
           shippingType: order.shippingType,
           shippingAddress: order.shippingAddress,
           totalAmount,
+          amountPaid: paymentAmounts.amountPaid,
+          changeAmount: paymentAmounts.changeAmount,
           totalCogs,
           paymentMethod: order.paymentMethod,
           paymentStatus: order.isPos ? 'PAID' : 'PENDING',
@@ -303,6 +334,7 @@ const createTransaction = async (req, res) => {
           },
         },
         include: {
+          cashier: { select: { name: true } },
           details: {
             include: {
               product: {
@@ -319,6 +351,7 @@ const createTransaction = async (req, res) => {
           where: { id: created.id },
           data: { ingredientsConsumedAt: new Date() },
           include: {
+            cashier: { select: { name: true } },
             details: {
               include: {
                 product: {
@@ -429,6 +462,48 @@ const getTransactionHistory = async (req, res) => {
   }
 };
 
+const getTransactionReceipt = async (req, res) => {
+  try {
+    const transaction = await prisma.transaction.findUnique({
+      where: { id: req.params.id },
+      select: {
+        id: true,
+        invoiceNo: true,
+        createdAt: true,
+        orderType: true,
+        orderSource: true,
+        paymentMethod: true,
+        paymentStatus: true,
+        status: true,
+        totalAmount: true,
+        amountPaid: true,
+        changeAmount: true,
+        customerName: true,
+        cashier: { select: { name: true } },
+        details: {
+          select: {
+            id: true,
+            variantPiece: true,
+            qty: true,
+            price: true,
+            subtotal: true,
+            product: { select: { name: true } },
+          },
+        },
+      },
+    });
+
+    if (!transaction) throw new HttpError(404, 'Transaksi tidak ditemukan.');
+    return res.json({
+      success: true,
+      message: 'Berhasil mengambil data nota.',
+      data: transaction,
+    });
+  } catch (error) {
+    return respondWithError(res, error, 'getTransactionReceipt');
+  }
+};
+
 const restoreReservedStock = async (tx, transaction) => {
   const quantities = new Map();
   for (const detail of transaction.details) {
@@ -528,9 +603,11 @@ module.exports = {
   createTransaction,
   getAllTransactions,
   getPendingOrdersCount,
+  getTransactionReceipt,
   getTransactionHistory,
   parseTransactionHistoryQuery,
   buildTransactionHistoryWhere,
+  calculatePaymentAmounts,
   parseCheckout,
   updateOrderStatus,
 };
