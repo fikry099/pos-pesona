@@ -3,7 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/png" href="/logo.png" />
-    <link rel="manifest" href="/manifest.webmanifest" />
+    <script>
+      const internalPwaPath = /^\/(login|kasir|owner)(\/|$)/.test(window.location.pathname);
+      const manifestLink = document.createElement('link');
+      manifestLink.rel = 'manifest';
+      manifestLink.href = internalPwaPath
+        ? '/manifest-internal.webmanifest'
+        : '/manifest.webmanifest';
+      document.head.append(manifestLink);
+    </script>
     <meta name="theme-color" content="#dc2626" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />

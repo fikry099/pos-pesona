@@ -1,0 +1,23 @@
+{
+  "id": "/login",
+  "name": "Si Pesona Internal",
+  "short_name": "Si Pesona Internal",
+  "description": "Aplikasi internal kasir dan pengelola Ayam Geprek Pesona",
+  "start_url": "/login",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#dc2626",
+  "icons": [
+    {
+      "src": "/pwa-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/pwa-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

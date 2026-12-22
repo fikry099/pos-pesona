@@ -1,6 +1,23 @@
-import { lazy, Suspense } from 'react';
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import { lazy, Suspense, useEffect } from 'react';
+import { BrowserRouter as Router, Routes, Route, useLocation } from 'react-router-dom';
 import ProtectedRoute from './components/common/ProtectedRoute';
+
+const isInternalPwaPath = (pathname) => /^\/(login|kasir|owner)(\/|$)/.test(pathname);
+
+function PwaManifest() {
+  const { pathname } = useLocation();
+
+  useEffect(() => {
+    const manifestLink = document.querySelector('link[rel="manifest"]');
+    if (manifestLink) {
+      manifestLink.href = isInternalPwaPath(pathname)
+        ? '/manifest-internal.webmanifest'
+        : '/manifest.webmanifest';
+    }
+  }, [pathname]);
+
+  return null;
+}
 
 const LandingPage = lazy(() => import('./pages/landing/LandingPage'));
 const MenuPage = lazy(() => import('./pages/landing/MenuPage'));
@@ -19,6 +36,7 @@ const LoginPage = lazy(() => import('./pages/auth/LoginPage'));
 export default function App() {
   return (
     <Router>
+      <PwaManifest />
       <div className="min-h-screen bg-gray-50 flex flex-col font-sans">
         <main className="flex-1">
           <Suspense
