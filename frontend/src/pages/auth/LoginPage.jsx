@@ -1,11 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import Swal from 'sweetalert2';
 import {
   ArrowLeft,
   ArrowRight,
   Boxes,
-  Download,
   Eye,
   EyeOff,
   LockKeyhole,
@@ -14,6 +13,7 @@ import {
   ShoppingBag,
   UserRound,
 } from 'lucide-react';
+import PwaInstallButton from '../../components/common/PwaInstallButton';
 import api from '../../api/client';
 
 export default function LoginPage() {
@@ -21,53 +21,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [installPrompt, setInstallPrompt] = useState(null);
   const navigate = useNavigate();
-
-  useEffect(() => {
-    const handleBeforeInstallPrompt = (event) => {
-      event.preventDefault();
-      setInstallPrompt(event);
-    };
-
-    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-    return () => window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-  }, []);
-
-  const handleInstall = async () => {
-    if (!installPrompt) {
-      Swal.fire({
-        icon: 'info',
-        title: 'Instalasi belum tersedia',
-        text: 'Jika Si Pesona sudah terpasang, buka menu Chrome lalu pilih Instal aplikasi. Bila yang terbuka hanya Si Pesona, hapus aplikasi itu, muat ulang halaman /login, lalu instal Si Pesona Internal terlebih dahulu.',
-        confirmButtonColor: '#DC2626',
-      });
-      return;
-    }
-
-    try {
-      await installPrompt.prompt();
-      const { outcome } = await installPrompt.userChoice;
-      setInstallPrompt(null);
-
-      if (outcome === 'accepted') {
-        Swal.fire({
-          icon: 'success',
-          title: 'Si Pesona Internal terpasang',
-          text: 'Aplikasi internal siap digunakan dari perangkat Anda.',
-          confirmButtonColor: '#DC2626',
-        });
-      }
-    } catch (error) {
-      console.error('[PWA installation]', error);
-      Swal.fire({
-        icon: 'error',
-        title: 'Gagal membuka instalasi',
-        text: 'Coba instal Si Pesona Internal melalui menu browser.',
-        confirmButtonColor: '#DC2626',
-      });
-    }
-  };
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -193,6 +147,9 @@ export default function LoginPage() {
       <section className="login-form-panel relative flex min-h-[calc(100vh-72px)] flex-col justify-center overflow-hidden bg-gradient-to-br from-rose-50/70 via-white to-orange-50/70 px-5 py-5 sm:px-8 sm:py-6 md:min-h-screen md:px-8 md:py-8 lg:px-12 xl:px-16">
         <div aria-hidden="true" className="login-chicken-pattern pointer-events-none absolute inset-0 z-0 opacity-[0.045]" />
         <div aria-hidden="true" className="pointer-events-none absolute -right-24 -top-24 z-0 h-72 w-72 rounded-full bg-orange-100/50 blur-3xl" />
+        <div className="absolute right-5 top-4 z-20 md:right-8 md:top-8">
+          <PwaInstallButton appName="Si Pesona Internal" />
+        </div>
         <div className="relative z-10 mx-auto w-full max-w-md">
           <Link
             to="/"
@@ -204,19 +161,11 @@ export default function LoginPage() {
 
           <div className="login-card rounded-[1.75rem] border border-white bg-white/90 p-4 shadow-[0_24px_70px_-36px_rgba(80,20,20,0.35)] backdrop-blur-sm sm:p-9">
             <div className="login-card-header mb-5 sm:mb-7">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 sm:mb-4">
+              <div className="mb-3 sm:mb-4">
                 <span className="inline-flex items-center gap-2 rounded-full bg-red-50 px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-[0.16em] text-red-700">
                   <span className="h-1.5 w-1.5 rounded-full bg-red-600" />
                   Login internal
                 </span>
-                <button
-                  type="button"
-                  onClick={handleInstall}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-[10px] font-bold text-red-700 transition hover:border-red-300 hover:bg-red-50 focus:outline-none focus:ring-2 focus:ring-red-500/30 sm:text-xs"
-                >
-                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                  Instal Si Pesona Internal
-                </button>
               </div>
               <h2 className="text-[1.8rem] font-black leading-tight tracking-tight text-slate-900 sm:text-4xl">
                 Selamat datang
