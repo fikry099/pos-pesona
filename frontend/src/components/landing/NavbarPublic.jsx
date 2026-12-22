@@ -1,6 +1,5 @@
 import { Link, useLocation } from 'react-router-dom';
 import { ShoppingBag, Utensils, Info, Home } from 'lucide-react';
-import PwaInstallButton from '../common/PwaInstallButton';
 
 export default function NavbarPublic({ cartCount = 0, onOpenCart }) {
   const location = useLocation();
@@ -78,12 +77,6 @@ export default function NavbarPublic({ cartCount = 0, onOpenCart }) {
               </span>
             )}
           </button>
-
-          <PwaInstallButton
-            appName="Si Pesona"
-            compact
-            className="border-orange-200 text-orange-700 hover:border-orange-300 hover:bg-orange-100"
-          />
 
           <Link
             to="/menu"
