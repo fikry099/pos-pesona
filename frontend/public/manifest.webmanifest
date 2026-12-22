@@ -1,0 +1,22 @@
+{
+  "name": "Ayam Geprek Pesona POS",
+  "short_name": "Pesona POS",
+  "description": "Sistem kasir Ayam Geprek Pesona",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#dc2626",
+  "icons": [
+    {
+      "src": "/pwa-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/pwa-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
