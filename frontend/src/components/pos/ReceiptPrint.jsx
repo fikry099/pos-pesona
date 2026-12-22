@@ -64,6 +64,7 @@ export default function ReceiptPrint({ transaction, paperWidth }) {
       aria-hidden="true"
     >
       <header className="receipt-header">
+        <img className="receipt-logo" src="/logo.png" alt="" />
         <h1>{storeName}</h1>
         {storeAddress && <p>{storeAddress}</p>}
         {storeContact && <p>{storeContact}</p>}
